@@ -31,7 +31,7 @@
       tol: String(DEFAULT_TOL),
       spikeWin: '0.2',
       spikeMaxWidth: '0.02',
-      filters: { unregistered: true, mismatch: true, similar: true, missing_client: true, match: true, chartOnly: true, narrowOnly: false }
+      filters: { all: false, unregistered: true, mismatch: true, similar: true, missing_client: true, match: true, chartOnly: true, narrowOnly: false }
     }
   };
 
@@ -148,8 +148,34 @@
     });
   }
 
+  /* Frequencies that exist in the XLSX reference but were not detected in this
+   * scan. They are synthetic rows: no scan_detail id, so they can be listed
+   * and inspected but never deleted. */
+  function referenceOnlyRows() {
+    var ref = state.ref && state.ref.freqs ? state.ref.freqs : {};
+    var have = {};
+    state.analysis.forEach(function (a) { have[L.normFreq(a.row.x)] = 1; });
+    var out = [];
+    Object.keys(ref).forEach(function (freq) {
+      if (have[freq]) return;
+      var entries = ref[freq] || [];
+      var active = entries.filter(function (e) { return e && e.client && /granted/i.test(e.status || ''); });
+      var pick = active[0] || entries[0] || {};
+      out.push({
+        row: { x: freq, y: null, id: null, nm: '', iden_id: null, iden_sub_status_id: null, fromRef: true },
+        analysis: { state: 'ref_only', refClient: pick.client || '', refStatus: pick.status || '' },
+        canDelete: false, no: null, spike: null, chartOnly: false, refOnly: true
+      });
+    });
+    out.sort(function (a, b) { return parseFloat(a.row.x) - parseFloat(b.row.x); });
+    return out;
+  }
+
   function filteredAnalysis() {
     var f = state.ui.filters;
+    /* "Tampilkan semua" wins over every other filter and also lists reference
+     * frequencies absent from the scan. */
+    if (f.all) return state.analysis.concat(referenceOnlyRows());
     return state.analysis.filter(function (a) {
       if (a.chartOnly && !f.chartOnly) return false;
       if (f.narrowOnly && !(a.spike && a.spike.narrow)) return false;
@@ -286,6 +312,7 @@
 
     var filters = el('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;margin-bottom:6px;font-size:11px;' });
     [
+      ['rolh-f-all', 'all', 'semua frekuensi'],
       ['rolh-f-unreg', 'unregistered', 'tidak terdaftar'],
       ['rolh-f-mis', 'mismatch', 'client beda'],
       ['rolh-f-sim', 'similar', 'similar (salah tulis)'],
@@ -299,7 +326,15 @@
         on: { change: function (e) { state.ui.filters[f[1]] = e.target.checked; render(); } }
       });
       cb.checked = !!state.ui.filters[f[1]];
-      filters.appendChild(el('label', {}, [cb, document.createTextNode(' ' + f[2])]));
+      /* While "semua frekuensi" is active the individual filters do nothing,
+       * so grey them out instead of letting the user think they apply. */
+      if (f[1] !== 'all' && state.ui.filters.all) cb.disabled = true;
+      var lbl = el('label', {}, [cb, document.createTextNode(' ' + f[2])]);
+      if (f[1] === 'all') {
+        lbl.style.fontWeight = '600';
+        lbl.title = 'Tampilkan seluruh baris tanpa filter apa pun';
+      }
+      filters.appendChild(lbl);
     });
     panel.appendChild(filters);
 
@@ -351,9 +386,11 @@
     if (!state.analysis.length) {
       panel.appendChild(el('div', { text: 'Belum ada data. Pilih pita + klik Filter di dashboard, lalu tekan "Muat & Analisa".', style: 'color:#9fb7d4;' }));
     } else {
+      var refOnlyCount = rows.filter(function (r) { return r.refOnly; }).length;
       summary.textContent = 'Baris table: ' + state.analysis.length + ' | ditampilkan: ' + rows.length +
         ' | bisa dihapus: ' + state.analysis.filter(function (r) { return r.canDelete; }).length +
-        ' | OFF AIR bisa dihapus: ' + L.deletableOffAir(state.analysis).length;
+        ' | OFF AIR bisa dihapus: ' + L.deletableOffAir(state.analysis).length +
+        (refOnlyCount ? ' | di XLSX tapi tidak terdeteksi: ' + refOnlyCount : '');
       var tbl = el('table', { style: 'width:100%;border-collapse:collapse;font-size:11px;' });
       tbl.innerHTML = '<thead><tr style="text-align:left;color:#9fb7d4;">' +
         '<th></th><th>No</th><th>Freq</th><th>Level</th><th>Status</th><th>Sub Status</th><th>Client (halaman)</th><th>Client (XLSX)</th><th>Ket</th></tr></thead>';
@@ -369,7 +406,7 @@
         tr.appendChild(el('td', {}, [cb]));
         tr.appendChild(el('td', { text: a.no == null ? '-' : String(a.no), style: 'white-space:nowrap;' }));
         tr.appendChild(el('td', { text: String(a.row.x), style: 'white-space:nowrap;' }));
-        tr.appendChild(el('td', { text: String(a.row.y), style: 'white-space:nowrap;' }));
+        tr.appendChild(el('td', { text: a.row.y == null ? '-' : String(a.row.y), style: 'white-space:nowrap;' }));
         tr.appendChild(el('td', { text: L.statusName(a.row.iden_id) || '-', style: 'white-space:nowrap;' }));
         tr.appendChild(el('td', { text: L.subStatusName(a.row.iden_sub_status_id) || '-', style: 'white-space:nowrap;' }));
         tr.appendChild(el('td', { text: String(a.row.nm || '-'), style: 'max-width:115px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }));
@@ -386,6 +423,11 @@
         if (a.row.fromChart) {
           color = '#38bdf8';
           tr.style.background = 'rgba(56,189,248,0.08)';
+        }
+        if (a.refOnly) {
+          ket = 'ref-only (tidak terdeteksi di scan)';
+          color = '#8b949e';
+          tr.style.background = 'rgba(139,148,158,0.08)';
         }
         tr.appendChild(el('td', { text: ket, style: 'color:' + color + ';white-space:nowrap;' }));
         tb.appendChild(tr);
@@ -560,7 +602,10 @@
 
   function exportCsv() {
     if (!state.analysis.length) { alert('Belum ada hasil analisa.'); return; }
-    var csv = L.buildCsv(state.analysis.map(function (a) {
+    /* Scan rows + XLSX frequencies that were never detected in this scan
+     * (state 'ref_only'), so the CSV is a complete coverage report. */
+    var allRows = state.analysis.concat(referenceOnlyRows());
+    var csv = L.buildCsv(allRows.map(function (a) {
       return { no: a.no, x: a.row.x, y: a.row.y, iden_id: a.row.iden_id, iden_sub_status_id: a.row.iden_sub_status_id, nm: a.row.nm, analysis: a.analysis, canDelete: a.canDelete, id: a.row.id };
     }));
     var blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });

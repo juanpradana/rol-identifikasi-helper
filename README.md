@@ -26,7 +26,11 @@ Dibuat oleh [juanpradana](https://github.com/juanpradana).
 - **Perbarui XLSX** — upload file laporan terbaru langsung dari panel; tersimpan
   persisten di `chrome.storage.local` (tidak dikirim ke mana pun).
 - **Export CSV** — hasil analisa beserta status, sub status, client halaman,
-  client XLSX, dan keterangan.
+  client XLSX, dan keterangan. CSV juga menyertakan frekuensi XLSX yang tidak
+  terdeteksi di scan (`state = ref_only`) sebagai laporan cakupan.
+- **Semua frekuensi** — checkbox untuk menampilkan seluruh baris tanpa filter:
+  baris scan (table + chart-only) ditambah frekuensi XLSX yang tidak terdeteksi
+  di scan, ditandai `ref-only` (tidak bisa dihapus).
 - **Indikator loading** — overlay spinner saat memuat/menghapus/membaca XLSX.
 
 ## Instalasi
