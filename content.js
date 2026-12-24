@@ -19,6 +19,8 @@
     chartDiff: null,
     gridUrl: null,
     scanId: null,
+    scanLong: null,
+    scanLat: null,
     busy: false,
     chartNoByKey: {},
     chartNoById: {},
@@ -31,6 +33,10 @@
       tol: String(DEFAULT_TOL),
       spikeWin: '0.2',
       spikeMaxWidth: '0.02',
+      clientName: '',
+      clientId: '',
+      clientOptions: [],
+      subserviceCache: {},
       filters: { all: false, unregistered: true, mismatch: true, similar: true, missing_client: true, match: true, chartOnly: true, narrowOnly: false }
     }
   };
@@ -303,6 +309,39 @@
     }));
     panel.appendChild(controls);
 
+    // ---- mass change client name -------------------------------------------
+    var updRow = el('div', { style: 'margin-bottom:6px;display:flex;align-items:center;gap:6px;font-size:11px;flex-wrap:wrap;' });
+    updRow.appendChild(el('label', { text: 'Client name baru:' }));
+    updRow.appendChild(el('input', {
+      id: 'rolh-client-name', type: 'text', list: 'rolh-client-list',
+      placeholder: 'ketik min. 2 huruf (cari dari SIMS)',
+      value: state.ui.clientName,
+      style: 'flex:1;min-width:210px;background:#0b1220;color:#e6edf7;border:1px solid #2b4a75;border-radius:4px;padding:2px 6px;',
+      on: {
+        input: function (e) {
+          state.ui.clientName = e.target.value;
+          state.ui.clientId = '';
+          onClientInput(e.target.value);
+        }
+      }
+    }));
+    var dl = el('datalist', { id: 'rolh-client-list' });
+    (state.ui.clientOptions || []).forEach(function (o) {
+      dl.appendChild(el('option', { value: o.label, 'data-id': o.id }));
+    });
+    updRow.appendChild(dl);
+    updRow.appendChild(el('button', {
+      text: 'Ganti client name terpilih',
+      style: 'background:#1f6feb;color:#fff;border:0;border-radius:4px;padding:4px 8px;cursor:pointer;font-size:11px;',
+      on: { click: confirmMassUpdateClient }
+    }));
+    updRow.appendChild(el('span', {
+      id: 'rolh-client-id-label',
+      text: state.ui.clientId ? ('client_id: ' + state.ui.clientId) : '',
+      style: 'color:#9fb7d4;'
+    }));
+    panel.appendChild(updRow);
+
     var tolRow = el('div', { style: 'margin-bottom:6px;display:flex;align-items:center;gap:6px;' });
     tolRow.appendChild(el('label', { text: 'Toleransi match (MHz):' }));
     tolRow.appendChild(el('input', {
@@ -430,7 +469,7 @@
           (st === 'unregistered' ? '#ff7b72' :
             (st === 'similar' ? '#b48ef7' : '#f0b429'));
         var cb = el('input', { type: 'checkbox', class: 'rolh-sel', 'data-idx': String(state.analysis.indexOf(a)) });
-        if (!a.canDelete) { cb.disabled = true; cb.title = 'Tombol delete tidak tersedia untuk baris ini (auto-identifikasi / band broadcast).'; }
+        if (a.refOnly) { cb.disabled = true; cb.title = 'Baris referensi XLSX (tidak ada scan_detail_id).'; }
         tr.appendChild(el('td', {}, [cb]));
         tr.appendChild(el('td', { text: a.no == null ? '-' : String(a.no), style: 'white-space:nowrap;' }));
         tr.appendChild(el('td', { text: String(a.row.x), style: 'white-space:nowrap;' }));
@@ -515,6 +554,8 @@
       if (!gridUrl) throw new Error('URL gridtable belum terdeteksi. Klik Filter pita di dashboard dulu.');
       state.gridUrl = gridUrl;
       state.scanId = scanIdFromUrl(gridUrl);
+      state.scanLong = page.scanLong || null;
+      state.scanLat = page.scanLat || null;
       return fetchGrid(gridUrl).then(function (rows) {
         state.rows = rows;
         // chart numbering must exist before analyze()
@@ -628,6 +669,17 @@
     return out;
   }
 
+  /* Any checked scan row (used by mass update client — not limited to rows
+   * that show a delete button). */
+  function selectedAnyRows() {
+    var out = [];
+    document.querySelectorAll('.rolh-sel:checked').forEach(function (cb) {
+      var a = state.analysis[Number(cb.getAttribute('data-idx'))];
+      if (a && !a.refOnly && a.row && a.row.id != null) out.push(a);
+    });
+    return out;
+  }
+
   function exportCsv() {
     if (!state.analysis.length) { alert('Belum ada hasil analisa.'); return; }
     /* Scan rows + XLSX frequencies that were never detected in this scan
@@ -644,6 +696,124 @@
     a.click();
     a.remove();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+  }
+
+  // ---------------------------------------------------- client lookup & update
+  function selectedLabelId() {
+    var v = String(state.ui.clientName || '').trim();
+    if (!v) return { label: '', id: null };
+    var hit = (state.ui.clientOptions || []).find(function (o) { return o.label === v; });
+    if (hit) return { label: hit.label, id: hit.id };
+    return { label: v, id: null };
+  }
+
+  var clientDebounce = null;
+  function onClientInput(v) {
+    clearTimeout(clientDebounce);
+    if (!v || String(v).trim().length < 2) return;
+    clientDebounce = setTimeout(function () { fetchClientOptions(v); }, 350);
+  }
+
+  function fetchClientOptions(q) {
+    var url = '/api/identifikasi/listclient?q=' + encodeURIComponent(q);
+    fetchJson(url).then(function (j) {
+      var data = (j && j.data) || j || [];
+      if (!Array.isArray(data)) data = [];
+      state.ui.clientOptions = data.slice(0, 20).map(function (d) {
+        var id = d.id != null ? d.id : (d.client_id != null ? d.client_id : (d.sims_client_id != null ? d.sims_client_id : ''));
+        var label = d.value || d.label || d.client_name || d.name || d.nm || '';
+        return { id: id, label: label };
+      }).filter(function (o) { return o.label; });
+      var lbl = document.getElementById('rolh-client-id-label');
+      if (lbl) lbl.textContent = state.ui.clientId ? ('client_id: ' + state.ui.clientId) : '';
+      render();
+    }).catch(function () { /* endpoint may not exist; manual input still works */ });
+  }
+
+  function fetchSubserviceName(serviceId, subserviceId) {
+    var key = String(serviceId) + '|' + String(subserviceId);
+    if (state.ui.subserviceCache[key] != null) return Promise.resolve(state.ui.subserviceCache[key]);
+    return fetchJson('/api/identifikasi/subservice?sims_service_id=' + encodeURIComponent(serviceId))
+      .then(function (j) {
+        var data = (j && j.data) || [];
+        var hit = data.find(function (d) { return String(d.sims_subservice_id) === String(subserviceId); });
+        var name = hit ? hit.sims_subservice_name : '';
+        state.ui.subserviceCache[key] = name;
+        return name;
+      }).catch(function () { return ''; });
+  }
+
+  function confirmMassUpdateClient() {
+    if (state.busy) { alert('Proses lain masih berjalan.'); return; }
+    var sel = selectedAnyRows();
+    if (!sel.length) { alert('Pilih minimal satu baris dulu (checkbox).'); return; }
+    if (!state.scanId) { alert('scan_id tidak terdeteksi.'); return; }
+    var pick = selectedLabelId();
+    if (!pick.label) { alert('Isi dulu Client name baru.'); return; }
+    var list = sel.slice(0, 10).map(function (a) {
+      return a.row.x + ' MHz (id ' + a.row.id + ')' + (a.row.nm ? ' — ' + a.row.nm : '');
+    }).join('\n');
+    var idInfo = pick.id != null && pick.id !== '' ? ('client_id: ' + pick.id) : 'client_id: diambil dari sims_client_id tiap baris';
+    if (!confirm('Ganti Client Name menjadi:\n\n' + pick.label + '\n(' + idInfo + ')\n\npada ' + sel.length + ' baris:\n\n' + list +
+      (sel.length > 10 ? '\n...' : '') + '\n\nField identifikasi lain (freq, level, status, emisi, service, dsb.) tetap dipertahankan dari nilai asli baris.')) return;
+    massUpdateClient(sel, pick);
+  }
+
+  function massUpdateClient(sel, pick) {
+    state.busy = true;
+    setLoading(true, 'Update client name...');
+    var done = 0, failed = [];
+
+    function optText(selId, val) {
+      try {
+        var selEl = document.getElementById(selId);
+        if (!selEl || val == null) return '';
+        var opt = selEl.querySelector('option[value="' + String(val).replace(/"/g, '\\"') + '"]');
+        return opt ? opt.textContent.trim() : '';
+      } catch (e) { return ''; }
+    }
+
+    var chain = Promise.resolve();
+    sel.forEach(function (a) {
+      chain = chain.then(function () {
+        var row = a.row;
+        var svcId = row.sims_service_id != null ? row.sims_service_id : row.service;
+        var subId = row.sims_subservice_id != null ? row.sims_subservice_id : row.subservice;
+        return fetchSubserviceName(svcId, subId).then(function (subName) {
+          var opts = {
+            clientName: pick.label,
+            clientId: (pick.id != null && pick.id !== '') ? pick.id : null,
+            scanId: state.scanId,
+            long: state.scanLong,
+            lat: state.scanLat,
+            emisiname: optText('emisi', row.sims_emisi_class_id != null ? row.sims_emisi_class_id : row.emisi),
+            equipname: optText('equip', row.sims_equip_type_id != null ? row.sims_equip_type_id : row.equip),
+            servicename: optText('service', svcId),
+            subservicename: subName
+          };
+          var body = L.buildUpdateBody(row, opts);
+          return fetch('/api/identifikasi/marker', {
+            method: 'POST', credentials: 'include',
+            headers: {
+              'content-type': 'application/x-www-form-urlencoded; charset=UTF-8',
+              'x-requested-with': 'XMLHttpRequest'
+            },
+            body: body
+          }).then(function (r) {
+            if (r.status === 200) done++; else failed.push(row.x + ' (HTTP ' + r.status + ')');
+          }).catch(function () { failed.push(row.x + ' (network)'); });
+        });
+      });
+    });
+    chain.then(function () {
+      setLoading(false);
+      alert('Update selesai. Berhasil: ' + done + ', gagal: ' + failed.length +
+        (failed.length ? '\n' + failed.join('\n') : ''));
+      state.busy = false;
+      var filterBtn = document.getElementById('button-filter');
+      if (filterBtn) filterBtn.click(); else window.location.reload();
+      setTimeout(function () { runAnalyze(); }, 1500);
+    });
   }
 
   function confirmDeleteAllOffAir() {

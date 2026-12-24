@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "ROL Identifikasi Helper",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "homepage_url": "https://github.com/juanpradana/rol-identifikasi-helper",
-  "description": "Alat bantu halaman identifikasi ROL: hapus massal marker terpilih/OFF AIR, bandingkan frekuensi + client terhadap XLSX referensi (salah tulis dianggap similar), tampilkan semua frekuensi (scan + XLSX) dalam rentang plotter chart, nomor chart, deteksi selisih chart vs table.",
+  "description": "Alat bantu halaman identifikasi ROL: hapus massal marker terpilih/OFF AIR, ganti client name massal, bandingkan frekuensi terhadap XLSX referensi (salah tulis dianggap similar), tampilkan semua frekuensi (scan + XLSX) dalam rentang plotter chart, nomor chart, deteksi selisih chart vs table.",
   "permissions": ["storage"],
   "host_permissions": ["https://rol.postel.go.id/*"],
   "background": { "service_worker": "background.js" },

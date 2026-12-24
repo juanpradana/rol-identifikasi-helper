@@ -15,6 +15,10 @@
     return origOpen.apply(this, arguments);
   };
 
+  function qs(name) {
+    try { return new URLSearchParams(location.search).get(name); } catch (e) { return null; }
+  }
+
   window.addEventListener('message', function (ev) {
     if (ev.source !== window || !ev.data || ev.data.__rolHelper !== 'req') return;
     var payload = {
@@ -24,7 +28,9 @@
       selectedRadius: window.selectedRadius,
       selectedStatus: window.selectedStatus,
       selectedThreshold: window.selectedThreshold,
-      selectedTitle: window.selectedTitle
+      selectedTitle: window.selectedTitle,
+      scanLong: qs('scan_long'),
+      scanLat: qs('scan_lat')
     };
     window.postMessage({ __rolHelper: 'res', id: ev.data.id, payload: payload }, '*');
   });

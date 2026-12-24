@@ -329,6 +329,49 @@
     return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   }
 
+  /* Form-urlencoded body for POST /api/identifikasi/marker (type=UPD).
+   * Mirrors the dashboard's own "simpan identifikasi" payload: every
+   * identification field is carried over from the row as returned by the
+   * server, and only client_name / client_id are replaced. */
+  function buildUpdateBody(row, opts) {
+    var o = opts || {};
+    function sv(v) { return v == null ? '' : String(v); }
+    var emisi = row.sims_emisi_class_id != null ? row.sims_emisi_class_id : row.emisi;
+    var equip = row.sims_equip_type_id != null ? row.sims_equip_type_id : row.equip;
+    var service = row.sims_service_id != null ? row.sims_service_id : row.service;
+    var subservice = row.sims_subservice_id != null ? row.sims_subservice_id : row.subservice;
+    var cid = o.clientId;
+    if (cid == null || String(cid).trim() === '') {
+      cid = row.sims_client_id != null ? row.sims_client_id : row.client_id;
+    }
+    var p = new URLSearchParams();
+    p.set('type', 'UPD');
+    p.set('scan_detail_id', sv(row.id));
+    p.set('freq', sv(row.x));
+    p.set('level', sv(row.y));
+    p.set('status', sv(row.iden_id));
+    p.set('sub_status', sv(row.iden_sub_status_id));
+    p.set('status_offair', sv(row.status_offair));
+    p.set('emisi', sv(emisi));
+    p.set('emisiname', sv(o.emisiname != null ? o.emisiname : row.emisiname));
+    p.set('equip', sv(equip));
+    p.set('scan_azimuth', sv(row.scan_azimuth));
+    p.set('equipname', sv(o.equipname != null ? o.equipname : row.equipname));
+    p.set('service', sv(service));
+    p.set('servicename', sv(o.servicename != null ? o.servicename : row.servicename));
+    p.set('subservice', sv(subservice));
+    p.set('subservicename', sv(o.subservicename != null ? o.subservicename : row.subservicename));
+    p.set('client_name', sv(o.clientName));
+    p.set('client_id', sv(cid));
+    p.set('long', sv(row.long != null ? row.long : o.long));
+    p.set('lat', sv(row.lat != null ? row.lat : o.lat));
+    p.set('keterangan', sv(row.keterangan != null ? row.keterangan : row.scan_detail_keterangan));
+    p.set('is_marker', '1');
+    p.set('nama_penindak', sv(row.nama_penindak != null ? row.nama_penindak : row.scan_detail_penindak));
+    p.set('scan_id', sv(o.scanId));
+    return p.toString();
+  }
+
   function buildCsv(rows) {
     var head = ['no', 'freq', 'level', 'status', 'status_name', 'sub_status', 'sub_status_name', 'client_page', 'client_xlsx', 'xlsx_status', 'state', 'similarity', 'delete_eligible', 'scan_detail_id'];
     var lines = [head.join(',')];
@@ -430,7 +473,8 @@
     similarity: similarity, normClientName: normClientName, editDistance: editDistance,
     SIMILAR_THRESHOLD: SIMILAR_THRESHOLD, isOffAir: isOffAir, deletableOffAir: deletableOffAir,
     numberChartRows: numberChartRows, spikeMetrics: spikeMetrics,
-    chartOnlyRows: chartOnlyRows, isAutoIdentified: isAutoIdentified
+    chartOnlyRows: chartOnlyRows, isAutoIdentified: isAutoIdentified,
+    buildUpdateBody: buildUpdateBody
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
