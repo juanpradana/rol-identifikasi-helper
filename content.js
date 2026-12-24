@@ -97,6 +97,30 @@
     }
   }
 
+  /* Frequency range of the current plotter chart (freq_start/freq_end query
+   * params, MHz). null when the dashboard does not scope the chart to a range
+   * (some pita pass only pita_frekuensi_id). */
+  function chartRange() {
+    try {
+      var u = new URL(state.gridUrl, location.origin);
+      var a = parseFloat(u.searchParams.get('freq_start'));
+      var b = parseFloat(u.searchParams.get('freq_end'));
+      if (isFinite(a) && isFinite(b) && b > a) return { min: a, max: b };
+    } catch (e) { /* fall through */ }
+    /* Fallback: the range the chart actually drew, from its data. */
+    var rows = state.chartRows || [];
+    var xs = rows.map(function (r) { return parseFloat(r.x); }).filter(isFinite);
+    if (xs.length) return { min: Math.min.apply(null, xs), max: Math.max.apply(null, xs) };
+    return null;
+  }
+
+  function inChartRange(freq) {
+    var rg = chartRange();
+    if (!rg) return true; /* unscoped chart: nothing to exclude */
+    var f = parseFloat(freq);
+    return isFinite(f) && f >= rg.min && f <= rg.max;
+  }
+
   // ------------------------------------------------------------------ analysis
   /* Blank input -> default tolerance; 0 is valid and means exact match only. */
   function tolerance() {
@@ -158,6 +182,7 @@
     var out = [];
     Object.keys(ref).forEach(function (freq) {
       if (have[freq]) return;
+      if (!inChartRange(freq)) return; /* only frequencies in the plotted range */
       var entries = ref[freq] || [];
       var active = entries.filter(function (e) { return e && e.client && /granted/i.test(e.status || ''); });
       var pick = active[0] || entries[0] || {};
@@ -173,9 +198,12 @@
 
   function filteredAnalysis() {
     var f = state.ui.filters;
-    /* "Tampilkan semua" wins over every other filter and also lists reference
-     * frequencies absent from the scan. */
-    if (f.all) return state.analysis.concat(referenceOnlyRows());
+    /* "Tampilkan semua" wins over every other filter and adds reference
+     * frequencies absent from the scan — both restricted to the plotted range. */
+    if (f.all) {
+      return state.analysis.filter(function (a) { return inChartRange(a.row.x); })
+        .concat(referenceOnlyRows());
+    }
     return state.analysis.filter(function (a) {
       if (a.chartOnly && !f.chartOnly) return false;
       if (f.narrowOnly && !(a.spike && a.spike.narrow)) return false;
