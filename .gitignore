@@ -1,0 +1,12 @@
+# dependencies
+node_modules/
+
+# local build artifacts and personal data — never commit
+*.xlsx
+*.xls
+*.csv
+reference-freq.local.json
+
+# OS / editor
+Thumbs.db
+.DS_Store

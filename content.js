@@ -1,0 +1,641 @@
+'use strict';
+/* ROL Identifikasi Helper - content script (isolated world).
+ * Panel on https://rol.postel.go.id/identifikasi*:
+ *  1. Analyze gridtable rows against the XLSX reference (bundled JSON or user upload).
+ *  2. Dedicated comparison block for status IDENTIFIKASI LEBIH LANJUT (9).
+ *  3. Bulk-select + delete only rows where the dashboard renders a delete button.
+ *  4. Export CSV; diff chart response vs table response.
+ *  5. "Perbarui XLSX" uploads a new master file into chrome.storage.local. */
+(function () {
+  var L = window.ROLH_LOGIC;
+  if (!L) return;
+
+  var DEFAULT_TOL = 0.0125; // half a 25 kHz channel
+  var state = {
+    ref: null,
+    refSource: '',      // 'bundled' | 'uploaded'
+    rows: [],           // gridtable rows
+    analysis: [],       // [{row, analysis, canDelete}]
+    chartDiff: null,
+    gridUrl: null,
+    scanId: null,
+    busy: false,
+    chartNoByKey: {},
+    chartNoById: {},
+    chartRows: [],
+    chartCount: 0,
+    chartOnlyCount: 0,
+    spikeByKey: {},
+    spikeById: {},
+    ui: {
+      tol: String(DEFAULT_TOL),
+      spikeWin: '0.2',
+      spikeMaxWidth: '0.02',
+      filters: { unregistered: true, mismatch: true, similar: true, missing_client: true, match: true, chartOnly: true, narrowOnly: false }
+    }
+  };
+
+  // ---------------------------------------------------------------- page state
+  function bridgeRequest() {
+    return new Promise(function (resolve) {
+      var id = 'r' + Date.now() + Math.random();
+      var onMsg = function (ev) {
+        if (ev.source !== window || !ev.data || ev.data.__rolHelper !== 'res' || ev.data.id !== id) return;
+        window.removeEventListener('message', onMsg);
+        resolve(ev.data.payload || {});
+      };
+      window.addEventListener('message', onMsg);
+      window.postMessage({ __rolHelper: 'req', id: id }, '*');
+      setTimeout(function () { window.removeEventListener('message', onMsg); resolve({}); }, 2000);
+    });
+  }
+
+  function getRef() {
+    if (state.ref) return Promise.resolve(state.ref);
+    return new Promise(function (resolve) {
+      chrome.runtime.sendMessage({ type: 'rolh:getReference' }, function (resp) {
+        if (resp && resp.ok) {
+          state.ref = resp.data;
+          state.refSource = resp.source || 'bundled';
+          resolve(resp.data);
+        } else resolve(null);
+      });
+    });
+  }
+
+  function fetchJson(url) {
+    return fetch(url, { credentials: 'include', headers: { 'x-requested-with': 'XMLHttpRequest' } })
+      .then(function (r) { return r.json(); });
+  }
+
+  function scanIdFromUrl(url) {
+    var m = /[?&]scan_id=(\d+)/.exec(url || '');
+    return m ? m[1] : null;
+  }
+
+  function fetchGrid(gridUrl) {
+    var sep = gridUrl.indexOf('?') === -1 ? '?' : '&';
+    // jsGrid virtualizes rows; ask the endpoint for everything.
+    return fetchJson(gridUrl + sep + 'pageIndex=1&pageSize=100000').then(function (j) {
+      return (j && j.data) || [];
+    });
+  }
+
+  function chartUrlFrom(gridUrl) {
+    /* Mirror reloadDataGraph(): the chart query is scan_id + pita_frekuensi_id
+     * + radius (+ freq_start/freq_end for LAINNYA). Threshold, status and the
+     * column filters belong to the table channel only — including them here
+     * would renumber the chart points. */
+    try {
+      var u = new URL(gridUrl, location.origin);
+      var keep = ['scan_id', 'pita_frekuensi_id', 'radius', 'freq_start', 'freq_end'];
+      var p = new URLSearchParams();
+      keep.forEach(function (k) { if (u.searchParams.has(k)) p.set(k, u.searchParams.get(k)); });
+      return u.pathname + '?' + p.toString();
+    } catch (e) {
+      return gridUrl.replace(/([?&])channel=gridtable(?=&|$)/, '$1').replace(/[?&]$/, '');
+    }
+  }
+
+  // ------------------------------------------------------------------ analysis
+  /* Blank input -> default tolerance; 0 is valid and means exact match only. */
+  function tolerance() {
+    var raw = String(state.ui.tol == null ? '' : state.ui.tol).trim();
+    if (raw === '') return DEFAULT_TOL;
+    var v = parseFloat(raw.replace(',', '.'));
+    return isFinite(v) && v >= 0 ? v : DEFAULT_TOL;
+  }
+
+  function spikeWindow() {
+    var raw = String(state.ui.spikeWin == null ? '' : state.ui.spikeWin).trim();
+    var v = parseFloat(raw.replace(',', '.'));
+    return isFinite(v) && v > 0 ? v : 0.2;
+  }
+
+  function spikeMaxWidth() {
+    var raw = String(state.ui.spikeMaxWidth == null ? '' : state.ui.spikeMaxWidth).trim();
+    var v = parseFloat(raw.replace(',', '.'));
+    return isFinite(v) && v >= 0 ? v : 0.02;
+  }
+
+  function recomputeSpikes() {
+    var rows = state.chartRows || [];
+    state.spikeByKey = L.spikeMetrics(rows, { windowMHz: spikeWindow(), maxWidthMHz: spikeMaxWidth() });
+    state.spikeById = {};
+    rows.forEach(function (r) {
+      var sk = L.freqKey(r);
+      if (r.id != null && state.spikeByKey[sk]) state.spikeById[String(r.id)] = state.spikeByKey[sk];
+    });
+  }
+
+  function analyze() {
+    var refFreqs = state.ref && state.ref.freqs ? state.ref.freqs : {};
+    var tol = tolerance();
+    state.analysis = state.rows.map(function (row) {
+      var fk = L.normFreq(row.x);
+      var lk = L.lookupRef(refFreqs, fk, tol);
+      var an = L.classify(row, lk);
+      an.xlsxKey = lk.key;
+      an.exact = lk.exact;
+      var no = state.chartNoByKey[L.freqKey(row)];
+      if (no == null && row.id != null && state.chartNoById) no = state.chartNoById[String(row.id)];
+      var spike = state.spikeByKey[L.freqKey(row)] || (row.id != null && state.spikeById ? state.spikeById[String(row.id)] : null) || null;
+      /* Rows that only exist in the chart response have no rendered delete
+       * button, but the user's workflow is precisely to remove wrong
+       * auto-identifications, so they stay selectable (clearly flagged). */
+      var canDelete = row.fromChart ? true : L.canDelete(row);
+      return { row: row, analysis: an, canDelete: canDelete, no: no == null ? null : no, spike: spike, chartOnly: !!row.fromChart };
+    });
+  }
+
+  function filteredAnalysis() {
+    var f = state.ui.filters;
+    return state.analysis.filter(function (a) {
+      if (a.chartOnly && !f.chartOnly) return false;
+      if (f.narrowOnly && !(a.spike && a.spike.narrow)) return false;
+      var st = a.analysis.state;
+      if (st === 'unregistered') return f.unregistered;
+      if (st === 'mismatch' || st === 'mismatch_expired') return f.mismatch;
+      if (st === 'similar') return f.similar;
+      if (st === 'missing_client') return f.missing_client;
+      if (st === 'match') return f.match;
+      return true;
+    });
+  }
+
+  // ----------------------------------------------------------------------- UI
+  function el(tag, attrs, children) {
+    var e = document.createElement(tag);
+    if (attrs) Object.keys(attrs).forEach(function (k) {
+      var v = attrs[k];
+      if (k === 'text') e.textContent = v;
+      else if (k === 'cls') e.className = v;
+      else if (k === 'style') e.setAttribute('style', v);
+      else if (k === 'on' && v && typeof v === 'object') {
+        Object.keys(v).forEach(function (evt) { e.addEventListener(evt, v[evt]); });
+      } else if (v !== false && v != null) e.setAttribute(k, v);
+    });
+    (children || []).forEach(function (c) { if (c) e.appendChild(c); });
+    return e;
+  }
+
+  function showPanel(show) {
+    var panel = document.getElementById('rolh-panel');
+    var launcher = document.getElementById('rolh-launcher');
+    if (panel) panel.style.display = show ? 'block' : 'none';
+    if (launcher) launcher.style.display = show ? 'none' : 'block';
+  }
+
+  function ensureLauncher() {
+    if (document.getElementById('rolh-launcher')) return;
+    document.body.appendChild(el('button', {
+      id: 'rolh-launcher',
+      text: 'ROL Helper',
+      style: 'position:fixed;right:12px;bottom:12px;z-index:2147483600;background:#1f6feb;color:#fff;border:0;border-radius:6px;padding:8px 12px;font:12px system-ui,sans-serif;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.35);display:none;',
+      on: { click: function () { showPanel(true); } }
+    }));
+  }
+
+  function btn(label, handler) {
+    return el('button', {
+      text: label,
+      style: 'background:#1f6feb;color:#fff;border:0;border-radius:4px;padding:4px 8px;cursor:pointer;font-size:11px;',
+      on: { click: handler }
+    });
+  }
+
+  function refLabel() {
+    if (!state.ref) return 'Memuat referensi XLSX ...';
+    var d = '';
+    if (state.ref.generated_at) {
+      var dt = new Date(state.ref.generated_at);
+      if (!isNaN(dt.getTime())) d = ' — ' + dt.toLocaleString();
+    }
+    var src = state.refSource === 'uploaded' ? 'XLSX upload' : 'XLSX bawaan';
+    return 'Referensi: ' + src + ' (' + (state.ref.source || '-') + ') — ' +
+      state.ref.freq_count + ' frekuensi unik, ' + state.ref.total_rows + ' baris' + d;
+  }
+
+  function render() {
+    ensureLauncher();
+    var panel = document.getElementById('rolh-panel');
+    if (!panel) {
+      panel = el('div', { id: 'rolh-panel', style: 'position:fixed;right:12px;bottom:12px;width:720px;max-height:80vh;overflow:auto;background:#111b2e;color:#e6edf7;font:12px/1.45 system-ui,sans-serif;border:1px solid #2b4a75;border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.45);z-index:2147483600;padding:10px 12px;' });
+      document.body.appendChild(panel);
+    }
+    panel.textContent = '';
+
+    panel.appendChild(el('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;' }, [
+      el('strong', { text: 'ROL Identifikasi Helper' }),
+      el('button', {
+        text: 'Tutup',
+        style: 'background:#2b4a75;color:#fff;border:0;border-radius:4px;padding:2px 8px;cursor:pointer;',
+        on: { click: function () { showPanel(false); } }
+      })
+    ]));
+
+    panel.appendChild(el('div', { text: refLabel(), style: 'color:' + (state.ref ? '#9fb7d4' : '#f0b429') + ';margin-bottom:6px;' }));
+
+    var controls = el('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin:8px 0;' });
+    controls.appendChild(btn('Muat & Analisa', runAnalyze));
+    controls.appendChild(btn('Export CSV', exportCsv));
+    controls.appendChild(btn('Hapus terpilih', confirmDeleteSelected));
+    controls.appendChild(btn('Hapus semua OFF AIR', confirmDeleteAllOffAir));
+    controls.appendChild(btn('Perbarui XLSX', updateXlsx));
+    controls.appendChild(el('button', {
+      text: 'Reset ke bawaan',
+      style: 'background:#6b7280;color:#fff;border:0;border-radius:4px;padding:4px 8px;cursor:pointer;font-size:11px;',
+      on: { click: resetXlsx }
+    }));
+    panel.appendChild(controls);
+
+    var tolRow = el('div', { style: 'margin-bottom:6px;display:flex;align-items:center;gap:6px;' });
+    tolRow.appendChild(el('label', { text: 'Toleransi match (MHz):' }));
+    tolRow.appendChild(el('input', {
+      id: 'rolh-tol', type: 'number', step: '0.0001', value: state.ui.tol,
+      style: 'width:90px;background:#0b1220;color:#e6edf7;border:1px solid #2b4a75;border-radius:4px;padding:1px 4px;',
+      on: {
+        input: function (e) { state.ui.tol = e.target.value; },
+        change: function () { if (state.rows.length) { analyze(); render(); } }
+      }
+    }));
+    tolRow.appendChild(el('span', { text: '0 = exact saja, kosong = 0.0125', style: 'color:#9fb7d4;font-size:11px;' }));
+    panel.appendChild(tolRow);
+
+    var spikeRow = el('div', { style: 'margin-bottom:6px;display:flex;align-items:center;gap:6px;font-size:11px;' });
+    spikeRow.appendChild(el('label', { text: 'Baseline ±(MHz):' }));
+    spikeRow.appendChild(el('input', {
+      id: 'rolh-spike-win', type: 'number', step: '0.01', value: state.ui.spikeWin,
+      style: 'width:70px;background:#0b1220;color:#e6edf7;border:1px solid #2b4a75;border-radius:4px;padding:1px 4px;',
+      on: {
+        input: function (e) { state.ui.spikeWin = e.target.value; },
+        change: function () { if (state.rows.length) { recomputeSpikes(); analyze(); render(); } }
+      }
+    }));
+    spikeRow.appendChild(el('label', { text: 'lebar maks (MHz):' }));
+    spikeRow.appendChild(el('input', {
+      id: 'rolh-spike-max', type: 'number', step: '0.001', value: state.ui.spikeMaxWidth,
+      style: 'width:70px;background:#0b1220;color:#e6edf7;border:1px solid #2b4a75;border-radius:4px;padding:1px 4px;',
+      on: {
+        input: function (e) { state.ui.spikeMaxWidth = e.target.value; },
+        change: function () { if (state.rows.length) { recomputeSpikes(); analyze(); render(); } }
+      }
+    }));
+    spikeRow.appendChild(el('span', { text: '≤ lebar = puncak/lembah sempit', style: 'color:#9fb7d4;' }));
+    panel.appendChild(spikeRow);
+
+    var filters = el('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;margin-bottom:6px;font-size:11px;' });
+    [
+      ['rolh-f-unreg', 'unregistered', 'tidak terdaftar'],
+      ['rolh-f-mis', 'mismatch', 'client beda'],
+      ['rolh-f-sim', 'similar', 'similar (salah tulis)'],
+      ['rolh-f-noclient', 'missing_client', 'client kosong'],
+      ['rolh-f-match', 'match', 'cocok'],
+      ['rolh-f-chartonly', 'chartOnly', 'chart-only'],
+      ['rolh-f-narrow', 'narrowOnly', 'puncak sempit']
+    ].forEach(function (f) {
+      var cb = el('input', {
+        type: 'checkbox', id: f[0],
+        on: { change: function (e) { state.ui.filters[f[1]] = e.target.checked; render(); } }
+      });
+      cb.checked = !!state.ui.filters[f[1]];
+      filters.appendChild(el('label', {}, [cb, document.createTextNode(' ' + f[2])]));
+    });
+    panel.appendChild(filters);
+
+    // ---- Identifikasi Lebih Lanjut comparison block -----------------------
+    var further = state.analysis.filter(function (a) { return String(a.row.iden_id) === '9'; });
+    if (state.analysis.length) {
+      var reg = further.filter(function (a) { return a.analysis.registered; }).length;
+      var box = el('div', { style: 'margin-bottom:6px;padding:6px;border:1px solid #fc9505;border-radius:6px;background:#251a08;' });
+      var bh = el('div', {});
+      bh.innerHTML = '<b style="color:#fc9505;">Identifikasi Lebih Lanjut (status 9)</b>: ' +
+        further.length + ' baris — terdaftar di XLSX: ' + reg + ', tidak terdaftar: ' + (further.length - reg);
+      box.appendChild(bh);
+      if (further.length) {
+        var lst = el('div', { style: 'margin-top:4px;max-height:110px;overflow:auto;font-size:11px;' });
+        further.slice(0, 40).forEach(function (a) {
+          var color = a.analysis.state === 'match' ? '#7ee787' :
+            (a.analysis.state === 'unregistered' ? '#ff7b72' : '#f0b429');
+          var line = el('div', { style: 'color:' + color + ';white-space:nowrap;' });
+          line.textContent = a.row.x + ' MHz (lvl ' + a.row.y + ') — ' +
+            (L.subStatusName(a.row.iden_sub_status_id) || '-') + ' — ' +
+            a.analysis.state + ' — XLSX: ' + (a.analysis.refClient || '-');
+          lst.appendChild(line);
+        });
+        box.appendChild(lst);
+      }
+      panel.appendChild(box);
+    }
+
+    var summary = el('div', { id: 'rolh-summary', style: 'margin-bottom:6px;color:#9fb7d4;' });
+    panel.appendChild(summary);
+
+    if (state.chartDiff) {
+      var d = state.chartDiff;
+      var diffBox = el('div', { style: 'margin-bottom:6px;padding:6px;border:1px solid #2b4a75;border-radius:6px;background:#0b1220;' });
+      diffBox.innerHTML =
+        '<b>Chart vs Table</b>: chart=' + d.chartCount + ' titik, table=' + d.tableCount + ' baris; ' +
+        '<span style="color:#ff7b72">hanya chart: ' + d.onlyChart.length + '</span>, ' +
+        '<span style="color:#7ee787">hanya table: ' + d.onlyTable.length + '</span>' +
+        ((d.onlyChart.length || d.onlyTable.length)
+          ? '<div style="margin-top:4px;max-height:90px;overflow:auto;color:#f0b429;">' +
+            d.onlyChart.slice(0, 30).map(function (k) { return 'chart: ' + k.replace('|', ' MHz @ ') + ' dBuV/m'; }).join('<br>') +
+            (d.onlyTable.length ? '<br>' + d.onlyTable.slice(0, 30).map(function (k) { return 'table: ' + k.replace('|', ' MHz @ ') + ' dBuV/m'; }).join('<br>') : '') +
+            '</div>'
+          : '');
+      panel.appendChild(diffBox);
+    }
+
+    var rows = filteredAnalysis();
+    if (!state.analysis.length) {
+      panel.appendChild(el('div', { text: 'Belum ada data. Pilih pita + klik Filter di dashboard, lalu tekan "Muat & Analisa".', style: 'color:#9fb7d4;' }));
+    } else {
+      summary.textContent = 'Baris table: ' + state.analysis.length + ' | ditampilkan: ' + rows.length +
+        ' | bisa dihapus: ' + state.analysis.filter(function (r) { return r.canDelete; }).length +
+        ' | OFF AIR bisa dihapus: ' + L.deletableOffAir(state.analysis).length;
+      var tbl = el('table', { style: 'width:100%;border-collapse:collapse;font-size:11px;' });
+      tbl.innerHTML = '<thead><tr style="text-align:left;color:#9fb7d4;">' +
+        '<th></th><th>No</th><th>Freq</th><th>Level</th><th>Status</th><th>Sub Status</th><th>Client (halaman)</th><th>Client (XLSX)</th><th>Ket</th></tr></thead>';
+      var tb = el('tbody');
+      rows.forEach(function (a) {
+        var tr = el('tr', { style: 'border-top:1px solid #223352;' });
+        var st = a.analysis.state;
+        var color = st === 'match' ? '#7ee787' :
+          (st === 'unregistered' ? '#ff7b72' :
+            (st === 'similar' ? '#b48ef7' : '#f0b429'));
+        var cb = el('input', { type: 'checkbox', class: 'rolh-sel', 'data-idx': String(state.analysis.indexOf(a)) });
+        if (!a.canDelete) { cb.disabled = true; cb.title = 'Tombol delete tidak tersedia untuk baris ini (auto-identifikasi / band broadcast).'; }
+        tr.appendChild(el('td', {}, [cb]));
+        tr.appendChild(el('td', { text: a.no == null ? '-' : String(a.no), style: 'white-space:nowrap;' }));
+        tr.appendChild(el('td', { text: String(a.row.x), style: 'white-space:nowrap;' }));
+        tr.appendChild(el('td', { text: String(a.row.y), style: 'white-space:nowrap;' }));
+        tr.appendChild(el('td', { text: L.statusName(a.row.iden_id) || '-', style: 'white-space:nowrap;' }));
+        tr.appendChild(el('td', { text: L.subStatusName(a.row.iden_sub_status_id) || '-', style: 'white-space:nowrap;' }));
+        tr.appendChild(el('td', { text: String(a.row.nm || '-'), style: 'max-width:115px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }));
+        var xlsxTd = el('td', { text: String(a.analysis.refClient || '-'), style: 'max-width:115px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' });
+        if (st === 'similar') {
+          xlsxTd.title = 'Skor similar: ' + a.analysis.similarity + ' (threshold ' + L.SIMILAR_THRESHOLD + ')';
+          xlsxTd.style.color = '#b48ef7';
+        }
+        tr.appendChild(xlsxTd);
+        var ket = (String(a.row.iden_id) === '9' ? 'ILEBIH: ' : '') + st;
+        if (st === 'similar') ket += ' (' + a.analysis.similarity + ')';
+        if (a.chartOnly) ket = 'chart-only' + (ket ? ' ' + ket : '');
+        if (!a.canDelete) ket += ' (no-del)';
+        if (a.row.fromChart) {
+          color = '#38bdf8';
+          tr.style.background = 'rgba(56,189,248,0.08)';
+        }
+        tr.appendChild(el('td', { text: ket, style: 'color:' + color + ';white-space:nowrap;' }));
+        tb.appendChild(tr);
+      });
+      tbl.appendChild(tb);
+      panel.appendChild(tbl);
+    }
+    panel.appendChild(el('div', {
+      style: 'margin-top:8px;padding-top:6px;border-top:1px solid #223352;font-size:11px;color:#9fb7d4;display:flex;justify-content:space-between;gap:8px;'
+    }, [
+      el('span', { text: 'Dibuat oleh' }),
+      el('a', {
+        href: 'https://github.com/juanpradana',
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        text: 'github.com/juanpradana',
+        style: 'color:#58a6ff;text-decoration:none;'
+      })
+    ]));
+    panel.style.display = 'block';
+    var launcher = document.getElementById('rolh-launcher');
+    if (launcher) launcher.style.display = 'none';
+  }
+
+  // -------------------------------------------------------------------- actions
+  function setLoading(on, label) {
+    var old = document.getElementById('rolh-loading');
+    if (on && !old) {
+      old = el('div', {
+        id: 'rolh-loading',
+        style: 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(2,6,23,.55);z-index:2147483647;'
+      });
+      old.appendChild(el('div', {
+        style: 'display:flex;flex-direction:column;align-items:center;gap:10px;color:#e6edf7;font:13px system-ui,sans-serif;background:#111b2e;border:1px solid #2b4a75;border-radius:10px;padding:18px 28px;'
+      }, [
+        el('div', { style: 'width:30px;height:30px;border:3px solid #2b4a75;border-top-color:#1f6feb;border-radius:50%;animation:rolh-spin .8s linear infinite;' }),
+        el('span', { text: label || 'Memproses...' })
+      ]));
+      var st = el('style', { text: '@keyframes rolh-spin { to { transform: rotate(360deg); } }' });
+      document.head.appendChild(st);
+      document.body.appendChild(old);
+    } else if (!on && old) {
+      old.remove();
+    }
+  }
+
+  function runAnalyze() {
+    if (state.busy) return;
+    state.busy = true;
+    setLoading(true, 'Muat & Analisa...');
+    render();
+    Promise.resolve().then(getRef).then(function (ref) {
+      if (!ref) throw new Error('reference XLSX tidak bisa dibaca');
+      return bridgeRequest();
+    }).then(function (page) {
+      var gridUrl = page.gridUrl;
+      if (!gridUrl) throw new Error('URL gridtable belum terdeteksi. Klik Filter pita di dashboard dulu.');
+      state.gridUrl = gridUrl;
+      state.scanId = scanIdFromUrl(gridUrl);
+      return fetchGrid(gridUrl).then(function (rows) {
+        state.rows = rows;
+        // chart numbering must exist before analyze()
+        return fetchJson(chartUrlFrom(gridUrl)).then(function (chartResp) {
+          var chartRows = (chartResp && chartResp.data) || [];
+          /* reloadDataGraph only labels points with marker==1 that also match
+           * the active status filter (if any). */
+          var statusFilter = page.selectedStatus || '';
+          var chartEligible = chartRows.filter(function (r) {
+            return Number(r.marker) === 1 && (!statusFilter || String(r.iden_id) === String(statusFilter));
+          });
+          var count = L.numberChartRows(chartEligible);
+          state.chartNoByKey = {};
+          state.chartNoById = {};
+          chartEligible.forEach(function (r) {
+            if (r.__no == null) return;
+            state.chartNoByKey[L.freqKey(r)] = r.__no;
+            if (r.id != null) state.chartNoById[String(r.id)] = r.__no;
+          });
+          state.chartCount = count;
+          state.chartDiff = L.diffChartTable(chartEligible, rows);
+          /* Keep the full trace: the spike window/width inputs recompute
+           * narrow-peak metrics without re-fetching. */
+          state.chartRows = chartRows;
+          /* Narrow spike/valley metrics over the full trace (not only markers),
+           * so the baseline is the real local noise floor. */
+          state.spikeByKey = L.spikeMetrics(chartRows, {
+            windowMHz: spikeWindow(),
+            maxWidthMHz: spikeMaxWidth()
+          });
+          /* Same metric keyed by scan_detail id: grid rows may carry a rounded
+           * level, so their freqKey won't match the chart point. */
+          state.spikeById = {};
+          chartRows.forEach(function (r) {
+            var sk = L.freqKey(r);
+            if (r.id != null && state.spikeByKey[sk]) state.spikeById[String(r.id)] = state.spikeByKey[sk];
+          });
+          /* The dashboard table omits some auto-identified markers; merge them
+           * in so they can be inspected and removed here. */
+          var extra = L.chartOnlyRows(chartEligible, rows);
+          state.rows = rows.concat(extra);
+          state.chartOnlyCount = extra.length;
+        }, function () {
+          state.chartNoByKey = {};
+          state.spikeByKey = {};
+          state.chartRows = [];
+          state.chartCount = 0;
+          state.chartOnlyCount = 0;
+          state.chartDiff = null;
+        }).then(function () { analyze(); });
+      });
+    }).catch(function (e) {
+      alert('ROL Helper: ' + e.message);
+    }).then(function () {
+      state.busy = false;
+      setLoading(false);
+      render();
+    });
+  }
+
+  function updateXlsx() {
+    var input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.xlsx,.xls,.csv';
+    input.onchange = function () {
+      var f = input.files && input.files[0];
+      if (!f) return;
+      var reader = new FileReader();
+      setLoading(true, 'Membaca XLSX...');
+      reader.onload = function () {
+        try {
+          var wb = XLSX.read(new Uint8Array(reader.result), { type: 'array' });
+          var ref = L.buildReference(wb);
+          ref.source = f.name;
+          ref.generated_at = new Date().toISOString();
+          chrome.runtime.sendMessage({ type: 'rolh:setReference', data: ref }, function (resp) {
+            if (!resp || !resp.ok) { alert('Gagal menyimpan XLSX ke storage: ' + ((resp && resp.error) || 'unknown')); return; }
+            state.ref = ref;
+            state.refSource = 'uploaded';
+            if (state.rows.length) analyze();
+            render();
+            alert('XLSX diperbarui: ' + ref.freq_count + ' frekuensi unik dari ' + ref.total_rows + ' baris.');
+          });
+        } catch (e) {
+          alert('Gagal membaca XLSX: ' + e.message);
+        }
+      };
+      reader.readAsArrayBuffer(f);
+    };
+    input.click();
+  }
+
+  function resetXlsx() {
+    if (!confirm('Kembali ke XLSX bawaan (reference-freq.json)?')) return;
+    chrome.runtime.sendMessage({ type: 'rolh:clearReference' }, function () {
+      state.ref = null;
+      state.refSource = '';
+      getRef().then(function () {
+        if (state.rows.length) analyze();
+        render();
+      });
+    });
+  }
+
+  function selectedRows() {
+    var out = [];
+    document.querySelectorAll('.rolh-sel:checked').forEach(function (cb) {
+      var a = state.analysis[Number(cb.getAttribute('data-idx'))];
+      if (a && a.canDelete) out.push(a);
+    });
+    return out;
+  }
+
+  function exportCsv() {
+    if (!state.analysis.length) { alert('Belum ada hasil analisa.'); return; }
+    var csv = L.buildCsv(state.analysis.map(function (a) {
+      return { no: a.no, x: a.row.x, y: a.row.y, iden_id: a.row.iden_id, iden_sub_status_id: a.row.iden_sub_status_id, nm: a.row.nm, analysis: a.analysis, canDelete: a.canDelete, id: a.row.id };
+    }));
+    var blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'rol-identifikasi-' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+  }
+
+  function confirmDeleteAllOffAir() {
+    if (!state.analysis.length) { alert('Belum ada hasil analisa. Jalankan "Muat & Analisa" dulu.'); return; }
+    var targets = L.deletableOffAir(state.analysis);
+    var allOffAir = state.analysis.filter(function (a) { return L.isOffAir(a.row); });
+    if (!targets.length) {
+      alert('Tidak ada baris OFF AIR yang bisa dihapus (total OFF AIR: ' + allOffAir.length +
+        ', semuanya tanpa tombol delete / auto-identifikasi).');
+      return;
+    }
+    var skipped = allOffAir.length - targets.length;
+    var list = targets.slice(0, 15).map(function (a) { return a.row.x + ' MHz (id ' + a.row.id + ')'; }).join('\n');
+    if (!confirm('Hapus SEMUA ' + targets.length + ' marker OFF AIR yang bisa dihapus?' +
+      (skipped ? '\n(' + skipped + ' baris OFF AIR lain dilewati karena tidak punya tombol delete)' : '') +
+      '\n\n' + list + (targets.length > 15 ? '\n...' : '') +
+      '\n\nAksi ini memanggil endpoint delete dashboard yang sama.')) return;
+    deleteRows(targets, 'Menghapus semua OFF AIR...');
+  }
+
+  function deleteRows(sel, label) {
+    if (state.busy) { alert('Proses lain masih berjalan.'); return; }
+    if (!state.scanId) { alert('scan_id tidak terdeteksi.'); return; }
+    state.busy = true;
+    setLoading(true, label || 'Menghapus...');
+
+    var done = 0, failed = [];
+    var chain = Promise.resolve();
+    sel.forEach(function (a) {
+      chain = chain.then(function () {
+        var url = '/api/identifikasi/marker?type=DEL&scan_detail_id=' + encodeURIComponent(a.row.id) + '&scan_id=' + encodeURIComponent(state.scanId);
+        return fetch(url, { method: 'DELETE', credentials: 'include', headers: { 'x-requested-with': 'XMLHttpRequest' } })
+          .then(function (r) { if (r.status === 200) done++; else failed.push(a.row.x + ' (HTTP ' + r.status + ')'); })
+          .catch(function () { failed.push(a.row.x + ' (network)'); });
+      });
+    });
+    chain.then(function () {
+      setLoading(false);
+      alert('Hapus selesai. Berhasil: ' + done + ', gagal: ' + failed.length + (failed.length ? '\n' + failed.join('\n') : ''));
+      state.busy = false;
+      var filterBtn = document.getElementById('button-filter');
+      if (filterBtn) filterBtn.click(); else window.location.reload();
+      setTimeout(function () { runAnalyze(); }, 1500);
+    });
+  }
+
+  function confirmDeleteSelected() {
+    var sel = selectedRows();
+    if (!sel.length) { alert('Pilih minimal satu baris yang bisa dihapus.'); return; }
+    if (!state.scanId) { alert('scan_id tidak terdeteksi.'); return; }
+    var list = sel.slice(0, 10).map(function (a) { return a.row.x + ' MHz (id ' + a.row.id + ')'; }).join('\n');
+    if (!confirm('Hapus ' + sel.length + ' marker dari dashboard?\n\n' + list + (sel.length > 10 ? '\n...' : '') + '\n\nAksi ini memanggil endpoint delete dashboard yang sama.')) return;
+    deleteRows(sel, 'Menghapus ' + sel.length + ' marker...');
+  }
+
+  // ------------------------------------------------------------------- startup
+  function start() {
+    if (!document.getElementById('gridPerangkat')) return;
+    getRef().then(function () { render(); });
+  }
+
+  var tries = 0;
+  (function waitForGrid() {
+    tries++;
+    if (document.getElementById('gridPerangkat')) { start(); return; }
+    if (tries < 60) setTimeout(waitForGrid, 1000);
+  })();
+})();

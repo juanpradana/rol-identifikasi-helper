@@ -1,0 +1,69 @@
+{
+  "source": "CONTOH.xlsx (data dummy, bukan data asli)",
+  "generated_at": "2026-01-01T00:00:00",
+  "total_rows": 6,
+  "freq_count": 4,
+  "freqs": {
+    "167.325": [
+      {
+        "client": "CONTOH KERETA API( PERSERO ), PT.",
+        "status": "Granted",
+        "service": "Land Mobile (private)",
+        "subservice": "Maritim VHF",
+        "station": "BASE CONTOH A",
+        "callsign": "YBA1XA",
+        "emission": "16K0F3E",
+        "bwidth": "25",
+        "province": "PROVINSI CONTOH",
+        "city": "KOTA CONTOH",
+        "validity": "2027-12-31"
+      }
+    ],
+    "407.025": [
+      {
+        "client": "PT CONTOH LAUT PERMAI",
+        "status": "Granted",
+        "service": "Land Mobile (private)",
+        "subservice": "UHF",
+        "station": "BASE CONTOH B",
+        "callsign": "YBA2XB",
+        "emission": "16K0F3E",
+        "bwidth": "25",
+        "province": "PROVINSI CONTOH",
+        "city": "KOTA CONTOH",
+        "validity": "2027-06-30"
+      }
+    ],
+    "171.175": [
+      {
+        "client": "PT CONTOH KEMARITIMAN",
+        "status": "Granted (Under modification)",
+        "service": "Land Mobile (private)",
+        "subservice": "Maritim VHF",
+        "station": "BASE CONTOH C",
+        "callsign": "YBA3XC",
+        "emission": "16K0F3E",
+        "bwidth": "25",
+        "province": "PROVINSI CONTOH",
+        "city": "KOTA CONTOH",
+        "validity": "2026-12-31",
+        "pair": true
+      }
+    ],
+    "90.100": [
+      {
+        "client": "PT CONTOH SIARAN",
+        "status": "Prelim. Canceled",
+        "service": "Broadcast",
+        "subservice": "FM",
+        "station": "STASIUN CONTOH FM",
+        "callsign": "YBA4XD",
+        "emission": "75K0F3E",
+        "bwidth": "200",
+        "province": "PROVINSI CONTOH",
+        "city": "KOTA CONTOH",
+        "validity": "2025-01-01"
+      }
+    ]
+  }
+}
