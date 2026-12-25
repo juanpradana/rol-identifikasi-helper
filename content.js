@@ -254,6 +254,79 @@
     if (launcher) launcher.style.display = show ? 'none' : 'block';
   }
 
+  // ------------------------------------------------------------ drag the panel
+  var PANEL_POS_KEY = 'rolh_panel_pos';
+
+  function applyPanelPos(p) {
+    var panel = document.getElementById('rolh-panel');
+    if (!panel || !p) return;
+    var w = panel.offsetWidth || 720;
+    var h = panel.offsetHeight || 400;
+    var x = Math.max(0, Math.min(p.x, window.innerWidth - Math.min(w, window.innerWidth)));
+    var y = Math.max(0, Math.min(p.y, window.innerHeight - 40));
+    panel.style.left = x + 'px';
+    panel.style.top = y + 'px';
+    panel.style.right = 'auto';
+    panel.style.bottom = 'auto';
+  }
+
+  function savePanelPos(x, y) {
+    try { chrome.storage.local.set({ rolh_panel_pos: { x: x, y: y } }); } catch (e) { /* bg unavailable */ }
+  }
+
+  function restorePanelPos() {
+    try {
+      chrome.storage.local.get(PANEL_POS_KEY, function (res) {
+        var p = res && res[PANEL_POS_KEY];
+        if (p && isFinite(p.x) && isFinite(p.y)) applyPanelPos(p);
+      });
+    } catch (e) { /* background unavailable */ }
+  }
+
+  function resetPanelPos() {
+    var panel = document.getElementById('rolh-panel');
+    if (panel) {
+      panel.style.left = 'auto';
+      panel.style.top = 'auto';
+      panel.style.right = '12px';
+      panel.style.bottom = '12px';
+    }
+    try { chrome.storage.local.remove(PANEL_POS_KEY); } catch (e) { /* ignore */ }
+  }
+
+  function startDrag(ev, panel) {
+    if (ev.button !== 0) return;
+    var target = ev.target;
+    if (target && (target.tagName === 'BUTTON' || target.tagName === 'A' || target.tagName === 'INPUT' || target.tagName === 'SELECT')) return;
+    ev.preventDefault();
+    var rect = panel.getBoundingClientRect();
+    var offX = ev.clientX - rect.left;
+    var offY = ev.clientY - rect.top;
+    panel.style.left = rect.left + 'px';
+    panel.style.top = rect.top + 'px';
+    panel.style.right = 'auto';
+    panel.style.bottom = 'auto';
+    panel.style.cursor = 'grabbing';
+
+    function onMove(e) {
+      var x = e.clientX - offX;
+      var y = e.clientY - offY;
+      x = Math.max(0, Math.min(x, window.innerWidth - 80));
+      y = Math.max(0, Math.min(y, window.innerHeight - 40));
+      panel.style.left = x + 'px';
+      panel.style.top = y + 'px';
+    }
+    function onUp(e) {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+      panel.style.cursor = '';
+      var r = panel.getBoundingClientRect();
+      savePanelPos(Math.round(r.left), Math.round(r.top));
+    }
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  }
+
   function ensureLauncher() {
     if (document.getElementById('rolh-launcher')) return;
     var upd = state.version && state.version.update ? ' • update v' + state.version.latest : '';
@@ -303,20 +376,29 @@
     if (!panel) {
       panel = el('div', { id: 'rolh-panel', style: 'position:fixed;right:12px;bottom:12px;width:720px;max-height:80vh;overflow:auto;background:#111b2e;color:#e6edf7;font:12px/1.45 system-ui,sans-serif;border:1px solid #2b4a75;border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.45);z-index:2147483600;padding:10px 12px;' });
       document.body.appendChild(panel);
+      restorePanelPos();
     }
     panel.textContent = '';
 
-    panel.appendChild(el('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;' }, [
-      el('div', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, [
-        el('strong', { text: 'ROL Identifikasi Helper' }),
-        versionBadge()
-      ]),
-      el('button', {
-        text: 'Tutup',
-        style: 'background:#2b4a75;color:#fff;border:0;border-radius:4px;padding:2px 8px;cursor:pointer;',
-        on: { click: function () { showPanel(false); } }
-      })
+    var hdr = el('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;cursor:move;user-select:none;' });
+    hdr.onmousedown = function (e) { startDrag(e, panel); };
+    hdr.appendChild(el('div', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, [
+      el('strong', { text: 'ROL Identifikasi Helper' }),
+      el('span', { text: '(geser)', style: 'color:#9fb7d4;font-size:10px;' }),
+      versionBadge()
     ]));
+    hdr.appendChild(el('button', {
+      text: 'Tutup',
+      style: 'background:#2b4a75;color:#fff;border:0;border-radius:4px;padding:2px 8px;cursor:pointer;',
+      on: { click: function (e) { e.stopPropagation(); showPanel(false); } }
+    }));
+    hdr.appendChild(el('button', {
+      text: '↺',
+      title: 'Reset posisi ke pojok',
+      style: 'background:#2b4a75;color:#fff;border:0;border-radius:4px;padding:2px 8px;cursor:pointer;',
+      on: { click: function (e) { e.stopPropagation(); resetPanelPos(); } }
+    }));
+    panel.appendChild(hdr);
 
     panel.appendChild(el('div', { text: refLabel(), style: 'color:' + (state.ref ? '#9fb7d4' : '#f0b429') + ';margin-bottom:6px;' }));
 

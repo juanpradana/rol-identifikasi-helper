@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ROL Identifikasi Helper",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "homepage_url": "https://github.com/juanpradana/rol-identifikasi-helper",
   "description": "Alat bantu halaman identifikasi ROL: hapus massal, select all, ganti client name/status/teknis (service, subservice, emisi, kelas stasiun) massal, tanda tabel/chart, cocokkan XLSX referensi, tampilkan semua frekuensi dalam rentang plotter.",
   "permissions": ["storage"],

@@ -61,6 +61,10 @@ Tampilan panel helper di kanan bawah dashboard ROL (data contoh):
   ikut muncul di tabel extension.
 - **Indikator loading** — overlay spinner saat memuat/menghapus/membaca XLSX/
   update client name/status.
+- **Panel bisa digeser** — seret header panel (`ROL Identifikasi Helper (geser)`)
+  untuk memindahkannya; posisi disimpan di `chrome.storage.local` sehingga
+  tetap di tempat yang sama saat halaman dibuka lagi. Tombol `↺` mengembalikan
+  panel ke pojok kanan bawah.
 - **Badge update versi** — saat panel dibuka, extension membandingkan versi
   terpasang dengan `manifest.json` di repository GitHub (cache 6 jam). Kalau
   versi GitHub lebih baru, muncul badge oranye "Update vX tersedia" di header
