@@ -55,6 +55,11 @@ Tampilan panel helper di kanan bawah dashboard ROL (data contoh):
   ikut muncul di tabel extension.
 - **Indikator loading** — overlay spinner saat memuat/menghapus/membaca XLSX/
   update client name/status.
+- **Badge update versi** — saat panel dibuka, extension membandingkan versi
+  terpasang dengan `manifest.json` di repository GitHub (cache 6 jam). Kalau
+  versi GitHub lebih baru, muncul badge oranye "Update vX tersedia" di header
+  panel + label `update vX` di tombol launcher. Butuh host permission
+  `raw.githubusercontent.com` (baca file manifest publik saja).
 
 ## Instalasi
 

@@ -29,6 +29,7 @@
     chartOnlyCount: 0,
     tableOnlyByKey: {},
     selected: {},
+    version: null,
     spikeByKey: {},
     spikeById: {},
     ui: {
@@ -253,9 +254,10 @@
 
   function ensureLauncher() {
     if (document.getElementById('rolh-launcher')) return;
+    var upd = state.version && state.version.update ? ' • update v' + state.version.latest : '';
     document.body.appendChild(el('button', {
       id: 'rolh-launcher',
-      text: 'ROL Helper',
+      text: 'ROL Helper' + upd,
       style: 'position:fixed;right:12px;bottom:12px;z-index:2147483600;background:#1f6feb;color:#fff;border:0;border-radius:6px;padding:8px 12px;font:12px system-ui,sans-serif;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.35);display:none;',
       on: { click: function () { showPanel(true); } }
     }));
@@ -281,6 +283,18 @@
       state.ref.freq_count + ' frekuensi unik, ' + state.ref.total_rows + ' baris' + d;
   }
 
+  function versionBadge() {
+    var v = state.version;
+    if (!v || !v.update) return null;
+    return el('a', {
+      href: 'https://github.com/juanpradana/rol-identifikasi-helper',
+      target: '_blank', rel: 'noopener noreferrer',
+      text: 'Update v' + v.latest + ' tersedia (terpasang v' + v.current + ')',
+      title: 'Versi extension beda dengan repository GitHub — klik untuk buka repo',
+      style: 'background:#3d2c05;color:#f0b429;border:1px solid #f0b429;border-radius:10px;padding:0 8px;font-size:10px;text-decoration:none;'
+    });
+  }
+
   function render() {
     ensureLauncher();
     var panel = document.getElementById('rolh-panel');
@@ -290,8 +304,11 @@
     }
     panel.textContent = '';
 
-    panel.appendChild(el('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;' }, [
-      el('strong', { text: 'ROL Identifikasi Helper' }),
+    panel.appendChild(el('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;' }, [
+      el('div', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, [
+        el('strong', { text: 'ROL Identifikasi Helper' }),
+        versionBadge()
+      ]),
       el('button', {
         text: 'Tutup',
         style: 'background:#2b4a75;color:#fff;border:0;border-radius:4px;padding:2px 8px;cursor:pointer;',
@@ -1025,9 +1042,22 @@
   }
 
   // ------------------------------------------------------------------- startup
+  function checkVersion() {
+    try {
+      chrome.runtime.sendMessage({ type: 'rolh:checkVersion' }, function (resp) {
+        if (!resp || !resp.ok) return;
+        state.version = resp;
+        var l = document.getElementById('rolh-launcher');
+        if (l) l.textContent = 'ROL Helper' + (resp.update ? ' • update v' + resp.latest : '');
+        try { render(); } catch (e) { /* ignore */ }
+      });
+    } catch (e) { /* background unavailable */ }
+  }
+
   function start() {
     if (!document.getElementById('gridPerangkat')) return;
     getRef().then(function () { render(); });
+    checkVersion();
   }
 
   var tries = 0;

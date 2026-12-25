@@ -1,11 +1,11 @@
 {
   "manifest_version": 3,
   "name": "ROL Identifikasi Helper",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "homepage_url": "https://github.com/juanpradana/rol-identifikasi-helper",
   "description": "Alat bantu halaman identifikasi ROL: hapus massal, select all, ganti client name & status massal, tanda tabel/chart, cocokkan XLSX referensi, tampilkan semua frekuensi dalam rentang plotter.",
   "permissions": ["storage"],
-  "host_permissions": ["https://rol.postel.go.id/*"],
+  "host_permissions": ["https://rol.postel.go.id/*", "https://raw.githubusercontent.com/*"],
   "background": { "service_worker": "background.js" },
   "content_scripts": [
     {
