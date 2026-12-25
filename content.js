@@ -40,6 +40,8 @@
       clientId: '',
       clientOptions: [],
       subserviceCache: {},
+      tech: { service: '', subservice: '', emisi: '', equip: '' },
+      techOptions: { service: [], subservice: [], emisi: [], equip: [] },
       newStatus: '',
       newSubStatus: '',
       newStatusOffAir: '',
@@ -412,6 +414,58 @@
     stRow.appendChild(el('span', { text: 'BERIZIN/INTERNASIONAL tanpa sub status', style: 'color:#9fb7d4;' }));
     panel.appendChild(stRow);
 
+    // ---- mass edit Service / Sub Service / Kelas Emisi / Kelas Stasiun ----
+    var techRow = el('div', { style: 'margin-bottom:6px;display:flex;align-items:center;gap:6px;font-size:11px;flex-wrap:wrap;' });
+    techRow.appendChild(el('label', { text: 'Teknis baru:' }));
+
+    function techSelect(id, key, placeholder, opts, onChange) {
+      var s = el('select', {
+        id: id, style: selStyle,
+        on: {
+          change: function (e) {
+            state.ui.tech[key] = e.target.value;
+            if (key === 'service') { state.ui.tech.subservice = ''; }
+            if (onChange) onChange(e.target.value);
+            render();
+          }
+        }
+      });
+      s.appendChild(el('option', { value: '', text: placeholder }));
+      (opts || []).forEach(function (o) {
+        s.appendChild(el('option', { value: o.value, text: o.text }));
+      });
+      s.value = state.ui.tech[key] || '';
+      return s;
+    }
+
+    var svcOpts = (state.ui.techOptions.service || []).map(function (o) { return { value: o.id, text: o.label }; });
+    var svcSel = techSelect('rolh-tech-service', 'service', 'Service...', svcOpts, function (v) {
+      if (v) fetchTechOptions('service', v);
+    });
+    techRow.appendChild(svcSel);
+
+    var subOpts = (state.ui.techOptions.subservice || []).map(function (o) { return { value: o.id, text: o.label }; });
+    var subTechSel = techSelect('rolh-tech-subservice', 'subservice', 'Sub Service...', subOpts, function (v) {
+      if (v) fetchTechOptions('subservice', v);
+    });
+    subTechSel.disabled = !state.ui.tech.service;
+    if (!state.ui.tech.service) subTechSel.title = 'Pilih Service dulu';
+    techRow.appendChild(subTechSel);
+
+    var emiOpts = (state.ui.techOptions.emisi || []).map(function (o) { return { value: o.id, text: o.label }; });
+    techRow.appendChild(techSelect('rolh-tech-emisi', 'emisi', 'Kelas Emisi...', emiOpts));
+
+    var eqOpts = (state.ui.techOptions.equip || []).map(function (o) { return { value: o.id, text: o.label }; });
+    techRow.appendChild(techSelect('rolh-tech-equip', 'equip', 'Kelas Stasiun...', eqOpts));
+
+    techRow.appendChild(el('button', {
+      text: 'Ganti teknis terpilih',
+      style: 'background:#1f6feb;color:#fff;border:0;border-radius:4px;padding:4px 8px;cursor:pointer;font-size:11px;',
+      on: { click: confirmMassEditTech }
+    }));
+    techRow.appendChild(el('span', { text: 'kosong = ikut nilai asli baris', style: 'color:#9fb7d4;' }));
+    panel.appendChild(techRow);
+
     var tolRow = el('div', { style: 'margin-bottom:6px;display:flex;align-items:center;gap:6px;' });
     tolRow.appendChild(el('label', { text: 'Toleransi match (MHz):' }));
     tolRow.appendChild(el('input', {
@@ -520,6 +574,12 @@
     }
 
     var rows = filteredAnalysis();
+    var techOpts = collectTechOptionsFromRows(rows);
+    state.ui.techOptions.service = dedupById((state.ui.techOptions.service || []).concat(techOpts.service));
+    state.ui.techOptions.subservice = dedupById((state.ui.techOptions.subservice || []).concat(techOpts.subservice));
+    state.ui.techOptions.emisi = dedupById((state.ui.techOptions.emisi || []).concat(techOpts.emisi));
+    state.ui.techOptions.equip = dedupById((state.ui.techOptions.equip || []).concat(techOpts.equip));
+    renderTechSelects();
     if (!state.analysis.length) {
       panel.appendChild(el('div', { text: 'Belum ada data. Pilih pita + klik Filter di dashboard, lalu tekan "Muat & Analisa".', style: 'color:#9fb7d4;' }));
     } else {
@@ -986,6 +1046,150 @@
     if (!confirm('Ganti Status/Sub Status ' + sel.length + ' baris menjadi:\n\n' + label + note +
       '\n\n' + list + (sel.length > 10 ? '\n...' : ''))) return;
     massUpdateStatus(sel, { status: st, subStatus: sub, statusOffair: offair });
+  }
+
+  /* ---------- mass edit Service / Sub Service / Kelas Emisi / Kelas Stasiun ---------- */
+  var techDebounce = null;
+  function fetchTechOptions(kind, id) {
+    clearTimeout(techDebounce);
+    techDebounce = setTimeout(function () {
+      if (kind === 'service' && id) {
+        fetchJson('/api/identifikasi/subservice?sims_service_id=' + encodeURIComponent(id))
+          .then(function (j) {
+            var data = (j && j.data) || [];
+            var opts = data.map(function (d) {
+              var nm = d.sims_subservice_name || '';
+              return { id: d.sims_subservice_id, label: nm || ('#' + d.sims_subservice_id), name: nm };
+            }).filter(function (o) { return o.label; });
+            var extra = collectTechOptionsFromRows(filteredAnalysis()).subservice;
+            opts = dedupById(opts.concat(extra));
+            state.ui.techOptions.subservice = opts;
+            var sel = document.getElementById('rolh-tech-subservice');
+            if (sel) { sel.disabled = false; renderTechSelects(); }
+          }).catch(function () { /* subservice list may be unavailable */ });
+      } else if (kind === 'subservice' && id) {
+        fetchJson('/api/identifikasi/emisiequip?sims_subservice_id=' + encodeURIComponent(id))
+          .then(function (j) {
+            var d = j && j.data ? j.data : {};
+            var em = (d.emisi || []).map(function (e) {
+              var nm = e.emisi_name_sims || '';
+              return { id: e.emisi_id, label: nm || ('#' + e.emisi_id), name: nm };
+            });
+            var eq = (d.equip || []).map(function (e) {
+              var nm = e.equip_name_sims || '';
+              return { id: e.equip_id, label: nm || ('#' + e.equip_id), name: nm };
+            });
+            var extra = collectTechOptionsFromRows(filteredAnalysis());
+            em = dedupById(em.concat(extra.emisi));
+            eq = dedupById(eq.concat(extra.equip));
+            state.ui.techOptions.emisi = em;
+            state.ui.techOptions.equip = eq;
+            renderTechSelects();
+          }).catch(function () { /* emisi/equip list may be unavailable */ });
+      }
+    }, 350);
+  }
+
+  function dedupById(arr) {
+    var seen = {}, out = [];
+    arr.forEach(function (o) {
+      if (o && o.id != null && !seen[String(o.id)]) { seen[String(o.id)] = 1; out.push(o); }
+    });
+    return out;
+  }
+
+  function collectTechOptionsFromRows(rows) {
+    var out = { service: [], subservice: [], emisi: [], equip: [] };
+    var seenS = {}, seenSub = {}, seenE = {}, seenQ = {};
+    rows.forEach(function (a) {
+      var r = a.row;
+      var svcId = r.sims_service_id != null ? r.sims_service_id : r.service;
+      var svcName = (r.servicename && String(r.servicename).trim()) || optText('service', svcId) || '';
+      if (svcId && !seenS[String(svcId)]) { seenS[String(svcId)] = 1; out.service.push({ id: svcId, label: svcName || ('#' + svcId), name: svcName }); }
+      var subId = r.sims_subservice_id != null ? r.sims_subservice_id : r.subservice;
+      var subName = (r.subservicename && String(r.subservicename).trim()) || optText('subservice', subId) || '';
+      if (subId && !seenSub[String(subId)]) { seenSub[String(subId)] = 1; out.subservice.push({ id: subId, label: subName || ('#' + subId), name: subName }); }
+      var eid = r.sims_emisi_class_id != null ? r.sims_emisi_class_id : r.emisi;
+      var eName = (r.emisiname && String(r.emisiname).trim()) || optText('emisi', eid) || '';
+      if (eid && !seenE[String(eid)]) { seenE[String(eid)] = 1; out.emisi.push({ id: eid, label: eName || ('#' + eid), name: eName }); }
+      var qid = r.sims_equip_type_id != null ? r.sims_equip_type_id : r.equip;
+      var qName = (r.equipname && String(r.equipname).trim()) || optText('equip', qid) || '';
+      if (qid && !seenQ[String(qid)]) { seenQ[String(qid)] = 1; out.equip.push({ id: qid, label: qName || ('#' + qid), name: qName }); }
+    });
+    return out;
+  }
+
+  function renderTechSelects() {
+    var svcSel = document.getElementById('rolh-tech-service');
+    if (svcSel) {
+      var curSvc = svcSel.value;
+      svcSel.innerHTML = '<option value="">Service...</option>';
+      (state.ui.techOptions.service || []).forEach(function (o) {
+        svcSel.appendChild(el('option', { value: o.id, text: o.label, selected: o.id === curSvc ? '' : null }));
+      });
+      svcSel.value = curSvc;
+    }
+    var subSel = document.getElementById('rolh-tech-subservice');
+    var emiSel = document.getElementById('rolh-tech-emisi');
+    var eqSel = document.getElementById('rolh-tech-equip');
+    if (!subSel || !emiSel || !eqSel) return;
+    var curSub = subSel.value, curEmi = emiSel.value, curEq = eqSel.value;
+    subSel.innerHTML = '<option value="">Sub Service...</option>';
+    (state.ui.techOptions.subservice || []).forEach(function (o) {
+      subSel.appendChild(el('option', { value: o.id, text: o.label, selected: o.id === curSub ? '' : null }));
+    });
+    emiSel.innerHTML = '<option value="">Kelas Emisi...</option>';
+    (state.ui.techOptions.emisi || []).forEach(function (o) {
+      emiSel.appendChild(el('option', { value: o.id, text: o.label, selected: o.id === curEmi ? '' : null }));
+    });
+    eqSel.innerHTML = '<option value="">Kelas Stasiun...</option>';
+    (state.ui.techOptions.equip || []).forEach(function (o) {
+      eqSel.appendChild(el('option', { value: o.id, text: o.label, selected: o.id === curEq ? '' : null }));
+    });
+    subSel.disabled = !state.ui.tech.service;
+    if (!state.ui.tech.service) subSel.title = 'Pilih Service dulu';
+  }
+
+  function confirmMassEditTech() {
+    if (state.busy) { alert('Proses lain masih berjalan.'); return; }
+    var sel = selectedAnyRows();
+    if (!sel.length) { alert('Pilih minimal satu baris dulu (checkbox).'); return; }
+    if (!state.scanId) { alert('scan_id tidak terdeteksi.'); return; }
+    var t = state.ui.tech;
+    if (!t.service && !t.subservice && !t.emisi && !t.equip) {
+      alert('Pilih paling tidak satu field teknis baru.'); return;
+    }
+    var list = sel.slice(0, 10).map(function (a) {
+      return a.row.x + ' MHz (id ' + a.row.id + ')';
+    }).join('\n');
+    var fields = [];
+    if (t.service) fields.push('Service: ' + t.service);
+    if (t.subservice) fields.push('Sub Service: ' + t.subservice);
+    if (t.emisi) fields.push('Kelas Emisi: ' + t.emisi);
+    if (t.equip) fields.push('Kelas Stasiun: ' + t.equip);
+    if (!confirm('Ganti ' + fields.join(', ') + ' pada ' + sel.length + ' baris:\n\n' + list +
+      (sel.length > 10 ? '\n...' : '') + '\n\nField lain (client, status, dsb.) tetap dipertahankan.')) return;
+    /* Service diganti tanpa memilih Sub Service baru -> sub service lama
+     * dikosongkan (sub service lama belum tentu valid untuk service baru). */
+    var clearSub = !!t.service && !t.subservice;
+    runMassUpdate(sel, function () {
+      return {
+        service: t.service || null,
+        subservice: clearSub ? '' : (t.subservice || null),
+        emisi: t.emisi || null,
+        equip: t.equip || null,
+        servicename: t.service ? (findLabel(state.ui.techOptions.service, t.service) || '') : null,
+        subservicename: clearSub ? '' : (t.subservice ? (findLabel(state.ui.techOptions.subservice, t.subservice) || '') : null),
+        emisiname: t.emisi ? (findLabel(state.ui.techOptions.emisi, t.emisi) || '') : null,
+        equipname: t.equip ? (findLabel(state.ui.techOptions.equip, t.equip) || '') : null
+      };
+    }, 'Update teknis (' + sel.length + ' baris)...');
+  }
+
+  /* Real name of the selected option (never the '#' placeholder label). */
+  function findLabel(opts, id) {
+    var hit = (opts || []).find(function (o) { return String(o.id) === String(id); });
+    return hit ? (hit.name || '') : '';
   }
 
   function confirmDeleteAllOffAir() {

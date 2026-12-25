@@ -214,6 +214,31 @@ assert.strictEqual(stBody2.get('status'), '1');
 assert.strictEqual(stBody2.get('sub_status'), '');
 assert.strictEqual(stBody2.get('status_offair'), '');
 
+// buildUpdateBody: override service/subservice/emisi/equip (mass edit teknis)
+const techBody = new URLSearchParams(L.buildUpdateBody(updRow, {
+  clientName: 'X', scanId: '1',
+  service: '7', subservice: '33', emisi: '5', equip: '8',
+  servicename: 'Aeronautical Mobile', subservicename: 'Ground-To-Air', emisiname: 'C7W', equipname: 'FB'
+}));
+assert.strictEqual(techBody.get('service'), '7');
+assert.strictEqual(techBody.get('servicename'), 'Aeronautical Mobile');
+assert.strictEqual(techBody.get('subservice'), '33');
+assert.strictEqual(techBody.get('subservicename'), 'Ground-To-Air');
+assert.strictEqual(techBody.get('emisi'), '5');
+assert.strictEqual(techBody.get('emisiname'), 'C7W');
+assert.strictEqual(techBody.get('equip'), '8');
+assert.strictEqual(techBody.get('equipname'), 'FB');
+// no override -> row values survive
+const techBody2 = new URLSearchParams(L.buildUpdateBody(updRow, { clientName: 'X', scanId: '1' }));
+assert.strictEqual(techBody2.get('service'), '9');
+assert.strictEqual(techBody2.get('emisi'), '10');
+// service changed, subservice explicitly cleared
+const techBody3 = new URLSearchParams(L.buildUpdateBody(updRow, {
+  clientName: 'X', scanId: '1', service: '7', subservice: '', servicename: 'Aeronautical Mobile'
+}));
+assert.strictEqual(techBody3.get('service'), '7');
+assert.strictEqual(techBody3.get('subservice'), '');
+
 // tableOnlyFreqs: table occupancy with no marker on the chart (freq-only match)
 const tOnly = L.tableOnlyFreqs(
   [{ x: '160.1000', y: '21.6', marker: 1 }, { x: '167.3250', y: '30', marker: 1 }],

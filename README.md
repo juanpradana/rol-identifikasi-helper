@@ -31,6 +31,12 @@ Tampilan panel helper di kanan bawah dashboard ROL (data contoh):
   kosongkan); IDENTIFIKASI LEBIH LANJUT (9) hanya boleh KADALUARSA, OFF AIR,
   TANPA IZIN; sub status OFF AIR bisa diberi Status Off Air "Tidak Sedang
   Digunakan", "Tidak Digunakan Lagi/Dismantle", "Tidak ada Informasi".
+- **Perubahan massal teknis** — dropdown Service, Sub Service, Kelas Emisi,
+  dan Kelas Stasiun. Opsi Sub Service diambil dari
+  `/api/identifikasi/subservice?sims_service_id=`, opsi Kelas Emisi/Stasiun
+  dari `/api/identifikasi/emisiequip?sims_subservice_id=`, digabung dengan
+  nilai unik dari baris yang tampil. Kosongkan field = ikut nilai asli baris.
+  Ganti Service tanpa memilih Sub Service baru akan mengosongkan sub service.
 - **Perbandingan XLSX referensi** — setiap frekuensi dicocokkan dengan data izin
   dari file XLSX laporan Postel: status registrasi (`match` / `mismatch` /
   `unregistered`) dan nama client. Nama yang salah tulis tetap dikenali sebagai

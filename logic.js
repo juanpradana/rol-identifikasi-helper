@@ -388,10 +388,10 @@
   function buildUpdateBody(row, opts) {
     var o = opts || {};
     function sv(v) { return v == null ? '' : String(v); }
-    var emisi = row.sims_emisi_class_id != null ? row.sims_emisi_class_id : row.emisi;
-    var equip = row.sims_equip_type_id != null ? row.sims_equip_type_id : row.equip;
-    var service = row.sims_service_id != null ? row.sims_service_id : row.service;
-    var subservice = row.sims_subservice_id != null ? row.sims_subservice_id : row.subservice;
+    var emisi = o.emisi != null ? o.emisi : (row.sims_emisi_class_id != null ? row.sims_emisi_class_id : row.emisi);
+    var equip = o.equip != null ? o.equip : (row.sims_equip_type_id != null ? row.sims_equip_type_id : row.equip);
+    var service = o.service != null ? o.service : (row.sims_service_id != null ? row.sims_service_id : row.service);
+    var subservice = o.subservice != null ? o.subservice : (row.sims_subservice_id != null ? row.sims_subservice_id : row.subservice);
     var cid = o.clientId;
     if (cid == null || String(cid).trim() === '') {
       cid = row.sims_client_id != null ? row.sims_client_id : row.client_id;
