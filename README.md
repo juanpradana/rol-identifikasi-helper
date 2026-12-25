@@ -5,6 +5,12 @@ spektrum frekuensi radio di dashboard ROL Postel (`rol.postel.go.id/identifikasi
 
 Dibuat oleh [juanpradana](https://github.com/juanpradana).
 
+## Preview
+
+Tampilan panel helper di kanan bawah dashboard ROL (data contoh):
+
+![Preview panel ROL Identifikasi Helper](docs/preview-panel.png)
+
 ## Fitur
 
 - **Hapus massal marker** — centang beberapa baris lalu hapus sekaligus

@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<title>ROL Helper panel preview</title>
+<style>
+  body { margin:0; background:#0d1728; font-family: system-ui, sans-serif; padding:24px; }
+  /* Panel — matches content.js panel styling */
+  #rolh-panel { width:720px; background:#111b2e; color:#e6edf7; font:12px/1.45 system-ui,sans-serif;
+    border:1px solid #2b4a75; border-radius:8px; box-shadow:0 6px 24px rgba(0,0,0,.45); padding:10px 12px; }
+  .row { display:flex; align-items:center; gap:6px; }
+  .btn { background:#1f6feb; color:#fff; border:0; border-radius:4px; padding:4px 8px; cursor:pointer; font-size:11px; }
+  .btn-gray { background:#6b7280; color:#fff; border:0; border-radius:4px; padding:4px 8px; cursor:pointer; font-size:11px; }
+  .muted { color:#9fb7d4; }
+  table { width:100%; border-collapse:collapse; font-size:11px; table-layout:fixed; }
+  th, td { padding:2px 4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  td { border-top:1px solid #223352; }
+  .nowrap { white-space:nowrap; }
+  input[type=number], input[type=text] { background:#0b1220; color:#e6edf7; border:1px solid #2b4a75; border-radius:4px; padding:2px 6px; }
+</style>
+</head>
+<body>
+<div id="rolh-panel">
+  <!-- header -->
+  <div class="row" style="justify-content:space-between;margin-bottom:6px;">
+    <strong>ROL Identifikasi Helper</strong>
+    <button class="btn" style="background:#2b4a75;padding:2px 8px;">Tutup</button>
+  </div>
+
+  <!-- ref label -->
+  <div class="muted" style="margin-bottom:6px;">Referensi: XLSX upload (GENERAL_REPORT_POSTEL_BY_PROVINCE_20261201.xlsx) — 1842 frekuensi unik, 3127 baris — 25/12/2026, 09.14.02</div>
+
+  <!-- buttons -->
+  <div class="row" style="gap:6px;flex-wrap:wrap;margin:8px 0;">
+    <button class="btn">Muat &amp; Analisa</button>
+    <button class="btn">Export CSV</button>
+    <button class="btn">Hapus terpilih</button>
+    <button class="btn">Hapus semua OFF AIR</button>
+    <button class="btn">Perbarui XLSX</button>
+    <button class="btn-gray">Reset ke bawaan</button>
+  </div>
+
+  <!-- client name row -->
+  <div class="row" style="margin-bottom:6px;font-size:11px;">
+    <label>Client name baru:</label>
+    <input type="text" value="PT TELKOM INDONESIA" style="flex:1;min-width:210px;">
+    <button class="btn">Ganti client name terpilih</button>
+    <span class="muted">client_id: 4213</span>
+  </div>
+
+  <!-- tolerance row -->
+  <div class="row" style="margin-bottom:6px;">
+    <label>Toleransi match (MHz):</label>
+    <input type="number" value="0.0125" style="width:90px;">
+    <span class="muted" style="font-size:11px;">0 = exact saja, kosong = 0.0125</span>
+  </div>
+
+  <!-- spike row -->
+  <div class="row" style="margin-bottom:6px;font-size:11px;">
+    <label>Baseline ±(MHz):</label>
+    <input type="number" value="0.2" style="width:70px;">
+    <label>lebar maks (MHz):</label>
+    <input type="number" value="0.02" style="width:70px;">
+    <span class="muted">≤ lebar = puncak/lembah sempit</span>
+  </div>
+
+  <!-- filters -->
+  <div class="row" style="gap:10px;flex-wrap:wrap;margin-bottom:6px;font-size:11px;">
+    <label><input type="checkbox" checked> <b>semua frekuensi</b></label>
+    <label><input type="checkbox" checked> tidak terdaftar</label>
+    <label><input type="checkbox" checked> client beda</label>
+    <label><input type="checkbox" checked> similar (salah tulis)</label>
+    <label><input type="checkbox" checked> client kosong</label>
+    <label><input type="checkbox" checked> cocok</label>
+    <label><input type="checkbox" checked> chart-only</label>
+    <label><input type="checkbox"> puncak sempit</label>
+  </div>
+
+  <!-- Identifikasi Lebih Lanjut box -->
+  <div style="margin-bottom:6px;padding:6px;border:1px solid #fc9505;border-radius:6px;background:#251a08;">
+    <b style="color:#fc9505;">Identifikasi Lebih Lanjut (status 9)</b>: 7 baris — terdaftar di XLSX: 4, tidak terdaftar: 3
+    <div style="margin-top:4px;max-height:110px;overflow:auto;font-size:11px;">
+      <div style="color:#7ee787;">178.325 MHz (lvl 32) — OFF AIR — match — XLSX: PT TELKOM INDONESIA</div>
+      <div style="color:#ff7b72;">179.100 MHz (lvl 28) — STANDBY — unregistered — XLSX: -</div>
+      <div style="color:#f0b429;">180.012 MHz (lvl 41) — AKTIF — similar — XLSX: PERMAYANGGI TELMA</div>
+    </div>
+  </div>
+
+  <!-- chart vs table diff -->
+  <div style="margin-bottom:6px;padding:6px;border:1px solid #2b4a75;border-radius:6px;background:#0b1220;">
+    <b>Chart vs Table</b>: chart=24 titik, table=19 baris;
+    <span style="color:#ff7b72">hanya chart: 6</span>,
+    <span style="color:#7ee787">hanya table: 1</span>
+    <div style="margin-top:4px;max-height:90px;overflow:auto;color:#f0b429;">
+      chart: 178.550 MHz @ 27 dBuV/m<br>
+      chart: 179.875 MHz @ 33 dBuV/m<br>
+      table: 181.025 MHz @ 22 dBuV/m
+    </div>
+  </div>
+
+  <!-- summary -->
+  <div class="muted" style="margin-bottom:6px;" id="rolh-summary">Baris table: 19 | ditampilkan: 12 | bisa dihapus: 11 | OFF AIR bisa dihapus: 4 | di XLSX tapi tidak terdeteksi: 3</div>
+
+  <!-- results table -->
+  <table>
+    <colgroup>
+      <col style="width:16px"><col style="width:24px"><col style="width:62px"><col style="width:38px">
+      <col style="width:92px"><col style="width:62px"><col style="width:112px"><col style="width:112px">
+      <col style="width:168px">
+    </colgroup>
+    <thead>
+      <tr style="text-align:left;color:#9fb7d4;">
+        <th></th><th>No</th><th>Freq</th><th>Level</th><th>Status</th><th>Sub Status</th><th>Client (halaman)</th><th>Client (XLSX)</th><th>Ket</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><input type="checkbox" checked></td><td>1</td><td>178.025</td><td>35</td><td>IDENTIFIKASI</td><td>OFF AIR</td>
+        <td>PT SELARAS MEDIA</td><td>PT SELARAS MEDIA</td><td style="color:#7ee787;">match</td>
+      </tr>
+      <tr>
+        <td><input type="checkbox" checked></td><td>2</td><td>178.550</td><td>27</td><td>IDENTIFIKASI</td><td>STANDBY</td>
+        <td>—</td><td>PT RADIOSINDO</td><td style="color:#ff7b72;">chart-only unregistered</td>
+      </tr>
+      <tr>
+        <td><input type="checkbox" checked></td><td>3</td><td>179.100</td><td>28</td><td>IDENTIFIKASI</td><td>STANDBY</td>
+        <td>CV MANDALI</td><td>—</td><td style="color:#ff7b72;">ILEBIH: unregistered</td>
+      </tr>
+      <tr style="background:rgba(56,189,248,0.08);">
+        <td><input type="checkbox" checked></td><td>4</td><td>179.875</td><td>33</td><td>IDENTIFIKASI</td><td>OFF AIR</td>
+        <td>PT GELANG Fajar</td><td>PT GELANG FAJAR</td><td style="color:#38bdf8;">chart-only similar (0.92)</td>
+      </tr>
+      <tr>
+        <td><input type="checkbox" checked></td><td>5</td><td>180.012</td><td>41</td><td>IDENTIFIKASI</td><td>AKTIF</td>
+        <td>PERMAYANGGI TELMA</td><td>PERMAYANGGI TV MANDIRI</td><td style="color:#b48ef7;">ILEBIH: similar (0.88)</td>
+      </tr>
+      <tr>
+        <td><input type="checkbox"></td><td>6</td><td>180.450</td><td>22</td><td>IDENTIFIKASI</td><td>OFF AIR</td>
+        <td>—</td><td>—</td><td style="color:#f0b429;">missing_client (no-del)</td>
+      </tr>
+      <tr>
+        <td><input type="checkbox" disabled title="Baris referensi XLSX (tidak ada scan_detail_id)."></td><td>-</td><td>181.025</td><td>-</td><td>-</td><td>-</td>
+        <td>PT SINAR BROADCASTING</td><td>PT SINAR BROADCASTING</td><td style="color:#8b949e;">ref-only (tak terdeteksi)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- footer -->
+  <div style="margin-top:8px;padding-top:6px;border-top:1px solid #223352;font-size:11px;color:#9fb7d4;display:flex;justify-content:space-between;gap:8px;">
+    <span>Dibuat oleh</span>
+    <a href="https://github.com/juanpradana" style="color:#58a6ff;text-decoration:none;">github.com/juanpradana</a>
+  </div>
+</div>
+</body>
+</html>
