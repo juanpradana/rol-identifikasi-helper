@@ -18,14 +18,28 @@ Tampilan panel helper di kanan bawah dashboard ROL (data contoh):
 - **Hapus semua OFF AIR** — satu klik untuk semua baris ber-sub status OFF AIR
   yang benar-benar punya tombol delete di dashboard (aturan `is_editable` dan
   pengecualian band broadcast diikuti apa adanya).
+- **Select all / Unselect all** — centang atau buang centang semua baris yang
+  terlihat di tabel panel sekaligus.
+- **Perubahan massal Client Name** — pilih baris, isi Client name baru
+  (autocomplete dari `/api/identifikasi/listclient` di dashboard, atau ketik
+  manual), lalu kirim `type=UPD` ke semua baris yang dipilih. Field identifikasi
+  lain (freq, level, status, emisi, service, dsb.) dipertahankan dari nilai
+  asli baris. `client_id` diambil dari pilihan SIMS; kalau tidak ada, fallback
+  ke `sims_client_id` tiap baris.
+- **Perubahan massal status & sub status** — aturan form edit dashboard
+  diikuti: BERIZIN (1) dan INTERNASIONAL (4) tidak punya sub status (dik
+  kosongkan); IDENTIFIKASI LEBIH LANJUT (9) hanya boleh KADALUARSA, OFF AIR,
+  TANPA IZIN; sub status OFF AIR bisa diberi Status Off Air "Tidak Sedang
+  Digunakan", "Tidak Digunakan Lagi/Dismantle", "Tidak ada Informasi".
 - **Perbandingan XLSX referensi** — setiap frekuensi dicocokkan dengan data izin
   dari file XLSX laporan Postel: status registrasi (`match` / `mismatch` /
   `unregistered`) dan nama client. Nama yang salah tulis tetap dikenali sebagai
   `similar` (mis. `PERMAY` vs `PERMAI`) memakai skor kemiripan (threshold 0.82,
   PT/CV/TBK/PERSERO diabaikan).
 - **Nomor plotter** — kolom `No` mengikuti urutan penomoran marker di plotter chart.
-- **Deteksi selisih chart vs table** — menandai frekuensi yang muncul di chart
-  tapi tidak di tabel, atau sebaliknya.
+- **Tandai tabel vs chart** — baris yang ada di tabel tapi belum ada di plotter
+  chart diberi label `table-only`; baris yang ada di chart tapi tidak di tabel
+  diberi `chart-only`. Detail selisih ditampilkan di kotak Chart vs Table.
 - **Baris chart-only** — marker yang salah auto-identifikasi (puncak/lembah
   sempit yang tidak masuk tabel dashboard) tetap tampil di panel dan bisa
   dipilih untuk dihapus.
@@ -34,10 +48,13 @@ Tampilan panel helper di kanan bawah dashboard ROL (data contoh):
 - **Export CSV** — hasil analisa beserta status, sub status, client halaman,
   client XLSX, dan keterangan. CSV juga menyertakan frekuensi XLSX yang tidak
   terdeteksi di scan (`state = ref_only`) sebagai laporan cakupan.
-- **Semua frekuensi** — checkbox untuk menampilkan seluruh baris tanpa filter:
-  baris scan (table + chart-only) ditambah frekuensi XLSX yang tidak terdeteksi
-  di scan, ditandai `ref-only` (tidak bisa dihapus).
-- **Indikator loading** — overlay spinner saat memuat/menghapus/membaca XLSX.
+- **Semua frekuensi** — checkbox untuk menampilkan seluruh baris **dalam
+  rentang plotter chart** (berdasarkan `freq_start`/`freq_end`), baris scan
+  ditambah frekuensi XLSX yang tidak terdeteksi di scan, ditandai
+  `ref-only` (tidak bisa dihapus). Frekuensi di luar rentang plotter tidak
+  ikut muncul di tabel extension.
+- **Indikator loading** — overlay spinner saat memuat/menghapus/membaca XLSX/
+  update client name/status.
 
 ## Instalasi
 
@@ -55,10 +72,11 @@ Tampilan panel helper di kanan bawah dashboard ROL (data contoh):
    extension memakai `reference-freq.json` bawaan (contoh dummy).
 3. **Muat & Analisa** — panel mengambil data tabel + chart halaman dan
    menampilkan hasil pencocokan.
-4. Gunakan filter (`tidak terdaftar`, `client beda`, `similar`, `puncak sempit`,
-   `chart-only`) untuk menyaring baris.
-5. Centang baris yang ingin dihapus → **Hapus terpilih**, atau **Hapus semua
-   OFF AIR**.
+4. Gunakan filter (`tidak terdaftar`, `client beda`, `similar`, `client kosong`,
+   `cocok`, `chart-only`, `table-only`, `puncak sempit`, `semua frekuensi`)
+   untuk menyaring baris.
+5. Centang baris → **Hapus terpilih**, **Hapus semua OFF AIR**,
+   **Ganti client name terpilih**, atau **Ganti status terpilih**.
 6. **Export CSV** untuk dokumentasi.
 
 ## Struktur
@@ -67,7 +85,7 @@ Tampilan panel helper di kanan bawah dashboard ROL (data contoh):
 |---|---|
 | `manifest.json` | Definisi extension MV3 |
 | `inject.js` | Bridge dunia MAIN: menangkap `window.dataAll` dan URL gridtable |
-| `content.js` | Panel UI + seluruh aksi (analisa, hapus, export) |
+| `content.js` | Panel UI + seluruh aksi (analisa, hapus, export, edit massal) |
 | `logic.js` | Logika murni tanpa DOM (normalisasi, lookup, similarity, klasifikasi) |
 | `background.js` | Service worker: serve referensi dari `storage.local` / bawaan |
 | `reference-freq.json` | Contoh data referensi dummy (bukan data asli) |

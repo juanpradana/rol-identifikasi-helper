@@ -66,6 +66,39 @@
   var STATUS_OK = { 'granted': 1, 'granted (under modification)': 1 };
   function isActiveStatus(s) { return !!STATUS_OK[String(s || '').toLowerCase()]; }
 
+  /* Aturan status <-> sub status dari form edit dashboard:
+   * - BERIZIN (1) & INTERNASIONAL (4): tidak punya sub status
+   * - IDENTIFIKASI LEBIH LANJUT (9): sub status boleh KADALUARSA(7), OFF AIR(3), TANPA IZIN(2)
+   * - Sub status OFF AIR (3): status off air boleh Tidak Digunakan Lagi/Dismantle(2),
+   *   Tidak ada Informasi(3), Tidak Sedang Digunakan(1) */
+  var SUB_STATUS_ALLOWED = {
+    '1': [],        // BERIZIN
+    '4': [],        // INTERNASIONAL
+    '7': ['7'],     // CLEAR -> KADALUARSA (ngikuti aturan page kalau ada)
+    '8': [],        // CLEAR
+    '9': ['2', '3', '7'],
+    '10': ['7']     // NOISE -> KADALUARSA
+  };
+  var STATUS_OFF_AIR_NAMES = {
+    '1': 'Tidak Sedang Digunakan',
+    '2': 'Tidak Digunakan Lagi/Dismantle',
+    '3': 'Tidak ada Informasi'
+  };
+  var STATUS_OFF_AIR_ALLOWED = {
+    '3': ['1', '2', '3']  // OFF AIR -> semua status off air
+  };
+
+  function subStatusAllowed(statusId) {
+    var s = String(statusId);
+    if (s === '1' || s === '4') return [];  // BERIZIN / INTERNASIONAL: tidak punya sub status
+    return (SUB_STATUS_ALLOWED[s] || []).slice();
+  }
+
+  function statusOffAirAllowed(subStatusId) {
+    var s = String(subStatusId);
+    return (STATUS_OFF_AIR_ALLOWED[s] || []).slice();
+  }
+
   /* ---- Client-name similarity -------------------------------------------
    * "salah tulis nama" is common in the dashboard (typos, missing PT, extra
    * punctuation). Normalize corporate boilerplate away, then score with a
@@ -158,6 +191,25 @@
       }
     });
     return n;
+  }
+
+  /* Frequencies present in the gridtable (real occupancy in the scan table)
+   * but missing from the plotter chart. Keyed by normalized frequency only:
+   * chart and table may round the level differently, so a freq+level key
+   * would produce false positives. */
+  function tableOnlyFreqs(chartRows, gridRows) {
+    var chartFreqs = {};
+    (chartRows || []).forEach(function (r) {
+      if (Number(r.marker) !== 1) return;
+      var k = normFreq(r.x);
+      if (k) chartFreqs[k] = 1;
+    });
+    var out = {};
+    (gridRows || []).forEach(function (r) {
+      var k = normFreq(r.x);
+      if (k && !chartFreqs[k]) out[k] = 1;
+    });
+    return out;
   }
 
   /* Rows present in the chart response but absent from the gridtable response.
@@ -349,9 +401,9 @@
     p.set('scan_detail_id', sv(row.id));
     p.set('freq', sv(row.x));
     p.set('level', sv(row.y));
-    p.set('status', sv(row.iden_id));
-    p.set('sub_status', sv(row.iden_sub_status_id));
-    p.set('status_offair', sv(row.status_offair));
+    p.set('status', sv(o.status != null ? o.status : row.iden_id));
+    p.set('sub_status', sv(o.subStatus != null ? o.subStatus : row.iden_sub_status_id));
+    p.set('status_offair', sv(o.statusOffair != null ? o.statusOffair : row.status_offair));
     p.set('emisi', sv(emisi));
     p.set('emisiname', sv(o.emisiname != null ? o.emisiname : row.emisiname));
     p.set('equip', sv(equip));
@@ -474,7 +526,10 @@
     SIMILAR_THRESHOLD: SIMILAR_THRESHOLD, isOffAir: isOffAir, deletableOffAir: deletableOffAir,
     numberChartRows: numberChartRows, spikeMetrics: spikeMetrics,
     chartOnlyRows: chartOnlyRows, isAutoIdentified: isAutoIdentified,
-    buildUpdateBody: buildUpdateBody
+    tableOnlyFreqs: tableOnlyFreqs,
+    buildUpdateBody: buildUpdateBody,
+    STATUS_OFF_AIR_NAMES: STATUS_OFF_AIR_NAMES,
+    subStatusAllowed: subStatusAllowed, statusOffAirAllowed: statusOffAirAllowed
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

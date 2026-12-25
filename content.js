@@ -27,6 +27,8 @@
     chartRows: [],
     chartCount: 0,
     chartOnlyCount: 0,
+    tableOnlyByKey: {},
+    selected: {},
     spikeByKey: {},
     spikeById: {},
     ui: {
@@ -37,6 +39,9 @@
       clientId: '',
       clientOptions: [],
       subserviceCache: {},
+      newStatus: '',
+      newSubStatus: '',
+      newStatusOffAir: '',
       filters: { all: false, unregistered: true, mismatch: true, similar: true, missing_client: true, match: true, chartOnly: true, narrowOnly: false }
     }
   };
@@ -342,6 +347,54 @@
     }));
     panel.appendChild(updRow);
 
+    // ---- mass edit status / sub status ------------------------------------
+    var selStyle = 'background:#0b1220;color:#e6edf7;border:1px solid #2b4a75;border-radius:4px;padding:1px 4px;font-size:11px;';
+    var stRow = el('div', { style: 'margin-bottom:6px;display:flex;align-items:center;gap:6px;font-size:11px;flex-wrap:wrap;' });
+    stRow.appendChild(el('label', { text: 'Status baru:' }));
+    var stSel = el('select', {
+      id: 'rolh-new-status', style: selStyle,
+      on: { change: function (e) { state.ui.newStatus = e.target.value; state.ui.newSubStatus = ''; state.ui.newStatusOffAir = ''; render(); } }
+    });
+    stSel.appendChild(el('option', { value: '', text: 'Pilih...' }));
+    [['9', 'IDENTIFIKASI LEBIH LANJUT'], ['1', 'BERIZIN'], ['4', 'INTERNASIONAL'], ['8', 'CLEAR'], ['10', 'NOISE']].forEach(function (o) {
+      stSel.appendChild(el('option', { value: o[0], text: o[1] }));
+    });
+    stSel.value = state.ui.newStatus || '';
+    stRow.appendChild(stSel);
+
+    var allowedSubs = L.subStatusAllowed(state.ui.newStatus || '');
+    var subSel = el('select', {
+      id: 'rolh-new-substatus', style: selStyle,
+      on: { change: function (e) { state.ui.newSubStatus = e.target.value; state.ui.newStatusOffAir = ''; render(); } }
+    });
+    subSel.appendChild(el('option', { value: '', text: 'Sub status...' }));
+    allowedSubs.forEach(function (k) { subSel.appendChild(el('option', { value: k, text: L.subStatusName(k) })); });
+    subSel.value = allowedSubs.indexOf(state.ui.newSubStatus) >= 0 ? state.ui.newSubStatus : '';
+    subSel.disabled = allowedSubs.length === 0;
+    if (allowedSubs.length === 0) subSel.title = 'Status ini tidak punya sub status';
+    stRow.appendChild(subSel);
+
+    var offSel = el('select', {
+      id: 'rolh-new-statusoffair', style: selStyle,
+      on: { change: function (e) { state.ui.newStatusOffAir = e.target.value; } }
+    });
+    offSel.appendChild(el('option', { value: '', text: 'Status off air...' }));
+    L.statusOffAirAllowed('3').forEach(function (k) {
+      offSel.appendChild(el('option', { value: k, text: L.STATUS_OFF_AIR_NAMES[k] || k }));
+    });
+    offSel.value = state.ui.newStatusOffAir || '';
+    offSel.disabled = state.ui.newSubStatus !== '3';
+    if (offSel.disabled) offSel.title = 'Pilih sub status OFF AIR dulu';
+    stRow.appendChild(offSel);
+
+    stRow.appendChild(el('button', {
+      text: 'Ganti status terpilih',
+      style: 'background:#1f6feb;color:#fff;border:0;border-radius:4px;padding:4px 8px;cursor:pointer;font-size:11px;',
+      on: { click: confirmMassEditStatus }
+    }));
+    stRow.appendChild(el('span', { text: 'BERIZIN/INTERNASIONAL tanpa sub status', style: 'color:#9fb7d4;' }));
+    panel.appendChild(stRow);
+
     var tolRow = el('div', { style: 'margin-bottom:6px;display:flex;align-items:center;gap:6px;' });
     tolRow.appendChild(el('label', { text: 'Toleransi match (MHz):' }));
     tolRow.appendChild(el('input', {
@@ -454,10 +507,28 @@
       panel.appendChild(el('div', { text: 'Belum ada data. Pilih pita + klik Filter di dashboard, lalu tekan "Muat & Analisa".', style: 'color:#9fb7d4;' }));
     } else {
       var refOnlyCount = rows.filter(function (r) { return r.refOnly; }).length;
+      var tableOnlyCount = rows.filter(function (r) { return !r.refOnly && state.tableOnlyByKey && state.tableOnlyByKey[L.normFreq(r.row.x)]; }).length;
       summary.textContent = 'Baris table: ' + state.analysis.length + ' | ditampilkan: ' + rows.length +
         ' | bisa dihapus: ' + state.analysis.filter(function (r) { return r.canDelete; }).length +
         ' | OFF AIR bisa dihapus: ' + L.deletableOffAir(state.analysis).length +
+        (tableOnlyCount ? ' | table-only (tidak ada di chart): ' + tableOnlyCount : '') +
         (refOnlyCount ? ' | di XLSX tapi tidak terdeteksi: ' + refOnlyCount : '');
+      var selAllRow = el('div', { style: 'display:flex;gap:6px;margin-bottom:4px;align-items:center;' });
+      selAllRow.appendChild(el('button', {
+        text: 'Select all', style: 'background:#2b4a75;color:#fff;border:0;border-radius:4px;padding:2px 8px;cursor:pointer;font-size:11px;',
+        on: { click: selectAllVisible }
+      }));
+      selAllRow.appendChild(el('button', {
+        text: 'Unselect all', style: 'background:#2b4a75;color:#fff;border:0;border-radius:4px;padding:2px 8px;cursor:pointer;font-size:11px;',
+        on: { click: unselectAllVisible }
+      }));
+      selAllRow.appendChild(el('span', {
+        text: 'terpilih: 0',
+        id: 'rolh-sel-count',
+        style: 'color:#9fb7d4;font-size:11px;'
+      }));
+      panel.appendChild(selAllRow);
+
       var tbl = el('table', { style: 'width:100%;border-collapse:collapse;font-size:11px;' });
       tbl.innerHTML = '<thead><tr style="text-align:left;color:#9fb7d4;">' +
         '<th></th><th>No</th><th>Freq</th><th>Level</th><th>Status</th><th>Sub Status</th><th>Client (halaman)</th><th>Client (XLSX)</th><th>Ket</th></tr></thead>';
@@ -468,7 +539,12 @@
         var color = st === 'match' ? '#7ee787' :
           (st === 'unregistered' ? '#ff7b72' :
             (st === 'similar' ? '#b48ef7' : '#f0b429'));
-        var cb = el('input', { type: 'checkbox', class: 'rolh-sel', 'data-idx': String(state.analysis.indexOf(a)) });
+        var cbIdx = String(state.analysis.indexOf(a));
+        var cb = el('input', {
+          type: 'checkbox', class: 'rolh-sel', 'data-idx': cbIdx,
+          on: { change: function (e) { if (e.target.checked) state.selected[cbIdx] = true; else delete state.selected[cbIdx]; updateSelCount(); } }
+        });
+        cb.checked = !!state.selected[cbIdx];
         if (a.refOnly) { cb.disabled = true; cb.title = 'Baris referensi XLSX (tidak ada scan_detail_id).'; }
         tr.appendChild(el('td', {}, [cb]));
         tr.appendChild(el('td', { text: a.no == null ? '-' : String(a.no), style: 'white-space:nowrap;' }));
@@ -496,6 +572,12 @@
           color = '#8b949e';
           tr.style.background = 'rgba(139,148,158,0.08)';
         }
+        if (!a.refOnly && state.tableOnlyByKey && state.tableOnlyByKey[L.normFreq(a.row.x)]) {
+          ket = 'table-only (tidak ada di chart)' + (ket ? ' — ' + ket : '');
+          color = '#ffa657';
+          tr.style.background = 'rgba(255,166,87,0.08)';
+        }
+        tr.title = '';
         tr.appendChild(el('td', { text: ket, style: 'color:' + color + ';white-space:nowrap;' }));
         tb.appendChild(tr);
       });
@@ -577,6 +659,8 @@
           });
           state.chartCount = count;
           state.chartDiff = L.diffChartTable(chartEligible, rows);
+          /* Real occupancy in the table that the plotter never drew. */
+          state.tableOnlyByKey = L.tableOnlyFreqs(chartEligible, rows);
           /* Keep the full trace: the spike window/width inputs recompute
            * narrow-peak metrics without re-fetching. */
           state.chartRows = chartRows;
@@ -601,6 +685,7 @@
         }, function () {
           state.chartNoByKey = {};
           state.spikeByKey = {};
+          state.tableOnlyByKey = {};
           state.chartRows = [];
           state.chartCount = 0;
           state.chartOnlyCount = 0;
@@ -658,6 +743,25 @@
         render();
       });
     });
+  }
+
+  function selectAllVisible() {
+    document.querySelectorAll('.rolh-sel').forEach(function (cb) {
+      if (cb.disabled) return;
+      cb.checked = true;
+      state.selected[cb.getAttribute('data-idx')] = true;
+    });
+    updateSelCount();
+  }
+  function unselectAllVisible() {
+    document.querySelectorAll('.rolh-sel').forEach(function (cb) { cb.checked = false; });
+    state.selected = {};
+    updateSelCount();
+  }
+  function updateSelCount() {
+    var n = document.querySelectorAll('.rolh-sel:checked').length;
+    var elc = document.getElementById('rolh-sel-count');
+    if (elc) elc.textContent = 'terpilih: ' + n;
   }
 
   function selectedRows() {
@@ -759,49 +863,54 @@
     massUpdateClient(sel, pick);
   }
 
-  function massUpdateClient(sel, pick) {
+  function optText(selId, val) {
+    try {
+      var selEl = document.getElementById(selId);
+      if (!selEl || val == null) return '';
+      var opt = selEl.querySelector('option[value="' + String(val).replace(/"/g, '\\"') + '"]');
+      return opt ? opt.textContent.trim() : '';
+    } catch (e) { return ''; }
+  }
+
+  /* Base payload opts for a row (names resolved from the dashboard's own
+   * selects / subservice API so a partial update never blanks them out). */
+  function rowUpdateOpts(row) {
+    var svcId = row.sims_service_id != null ? row.sims_service_id : row.service;
+    var subId = row.sims_subservice_id != null ? row.sims_subservice_id : row.subservice;
+    return fetchSubserviceName(svcId, subId).then(function (subName) {
+      return {
+        scanId: state.scanId,
+        long: state.scanLong,
+        lat: state.scanLat,
+        clientName: row.nm != null ? row.nm : '',
+        emisiname: optText('emisi', row.sims_emisi_class_id != null ? row.sims_emisi_class_id : row.emisi),
+        equipname: optText('equip', row.sims_equip_type_id != null ? row.sims_equip_type_id : row.equip),
+        servicename: optText('service', svcId),
+        subservicename: subName
+      };
+    });
+  }
+
+  /* Shared driver for mass updates (client name, status, sub status). */
+  function runMassUpdate(sel, optsFor, label) {
     state.busy = true;
-    setLoading(true, 'Update client name...');
+    setLoading(true, label);
     var done = 0, failed = [];
-
-    function optText(selId, val) {
-      try {
-        var selEl = document.getElementById(selId);
-        if (!selEl || val == null) return '';
-        var opt = selEl.querySelector('option[value="' + String(val).replace(/"/g, '\\"') + '"]');
-        return opt ? opt.textContent.trim() : '';
-      } catch (e) { return ''; }
-    }
-
     var chain = Promise.resolve();
     sel.forEach(function (a) {
       chain = chain.then(function () {
-        var row = a.row;
-        var svcId = row.sims_service_id != null ? row.sims_service_id : row.service;
-        var subId = row.sims_subservice_id != null ? row.sims_subservice_id : row.subservice;
-        return fetchSubserviceName(svcId, subId).then(function (subName) {
-          var opts = {
-            clientName: pick.label,
-            clientId: (pick.id != null && pick.id !== '') ? pick.id : null,
-            scanId: state.scanId,
-            long: state.scanLong,
-            lat: state.scanLat,
-            emisiname: optText('emisi', row.sims_emisi_class_id != null ? row.sims_emisi_class_id : row.emisi),
-            equipname: optText('equip', row.sims_equip_type_id != null ? row.sims_equip_type_id : row.equip),
-            servicename: optText('service', svcId),
-            subservicename: subName
-          };
-          var body = L.buildUpdateBody(row, opts);
+        return rowUpdateOpts(a.row).then(function (base) {
+          var opts = Object.assign({}, base, optsFor(a));
           return fetch('/api/identifikasi/marker', {
             method: 'POST', credentials: 'include',
             headers: {
               'content-type': 'application/x-www-form-urlencoded; charset=UTF-8',
               'x-requested-with': 'XMLHttpRequest'
             },
-            body: body
+            body: L.buildUpdateBody(a.row, opts)
           }).then(function (r) {
-            if (r.status === 200) done++; else failed.push(row.x + ' (HTTP ' + r.status + ')');
-          }).catch(function () { failed.push(row.x + ' (network)'); });
+            if (r.status === 200) done++; else failed.push(a.row.x + ' (HTTP ' + r.status + ')');
+          }).catch(function () { failed.push(a.row.x + ' (network)'); });
         });
       });
     });
@@ -814,6 +923,52 @@
       if (filterBtn) filterBtn.click(); else window.location.reload();
       setTimeout(function () { runAnalyze(); }, 1500);
     });
+  }
+
+  function massUpdateClient(sel, pick) {
+    runMassUpdate(sel, function () {
+      return {
+        clientName: pick.label,
+        clientId: (pick.id != null && pick.id !== '') ? pick.id : null
+      };
+    }, 'Update client name...');
+  }
+
+  /* Status/sub-status edit resolved against the dashboard's own rules. */
+  function massUpdateStatus(sel, st) {
+    runMassUpdate(sel, function () {
+      return { status: st.status, subStatus: st.subStatus, statusOffair: st.statusOffair };
+    }, 'Update status (' + sel.length + ' baris)...');
+  }
+
+  function confirmMassEditStatus() {
+    if (state.busy) { alert('Proses lain masih berjalan.'); return; }
+    var sel = selectedAnyRows();
+    if (!sel.length) { alert('Pilih minimal satu baris dulu (checkbox).'); return; }
+    if (!state.scanId) { alert('scan_id tidak terdeteksi.'); return; }
+    var st = state.ui.newStatus;
+    if (!st) { alert('Pilih Status baru dulu.'); return; }
+
+    var allowed = L.subStatusAllowed(st);
+    var sub = allowed.indexOf(state.ui.newSubStatus) >= 0 ? state.ui.newSubStatus : '';
+    var offair = '';
+    if (sub === '3') {
+      var allowedOff = L.statusOffAirAllowed('3');
+      offair = allowedOff.indexOf(state.ui.newStatusOffAir) >= 0 ? state.ui.newStatusOffAir : '';
+      if (!offair) { alert('Status OFF AIR butuh pilihan Status Off Air.'); return; }
+    }
+
+    var label = L.statusName(st) + (sub ? ' / ' + L.subStatusName(sub) : '') +
+      (offair ? ' / ' + (L.STATUS_OFF_AIR_NAMES[offair] || offair) : '');
+    var list = sel.slice(0, 10).map(function (a) {
+      return a.row.x + ' MHz (id ' + a.row.id + ')';
+    }).join('\n');
+    var note = (st === '1' || st === '4')
+      ? '\n\n(BERIZIN / INTERNASIONAL tidak punya sub status — sub_status dikosongkan)'
+      : '';
+    if (!confirm('Ganti Status/Sub Status ' + sel.length + ' baris menjadi:\n\n' + label + note +
+      '\n\n' + list + (sel.length > 10 ? '\n...' : ''))) return;
+    massUpdateStatus(sel, { status: st, subStatus: sub, statusOffair: offair });
   }
 
   function confirmDeleteAllOffAir() {

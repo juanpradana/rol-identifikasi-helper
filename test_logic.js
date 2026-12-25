@@ -193,6 +193,34 @@ assert.strictEqual(updBody3.get('client_id'), '42');
 const updBody4 = new URLSearchParams(L.buildUpdateBody(updRow, { clientName: 'X', scanId: '1', emisiname: null }));
 assert.strictEqual(updBody4.get('emisiname'), '');
 
+// status <-> sub status rules (dashboard form constraints)
+assert.deepStrictEqual(L.subStatusAllowed('1'), []);
+assert.deepStrictEqual(L.subStatusAllowed('4'), []);
+assert.deepStrictEqual(L.subStatusAllowed('9').sort(), ['2', '3', '7']);
+assert.deepStrictEqual(L.subStatusAllowed('').sort(), []);
+assert.deepStrictEqual(L.statusOffAirAllowed('3').sort(), ['1', '2', '3']);
+assert.deepStrictEqual(L.statusOffAirAllowed('2'), []);
+assert.strictEqual(L.STATUS_OFF_AIR_NAMES['2'], 'Tidak Digunakan Lagi/Dismantle');
+assert.strictEqual(L.STATUS_OFF_AIR_NAMES['3'], 'Tidak ada Informasi');
+assert.strictEqual(L.STATUS_OFF_AIR_NAMES['1'], 'Tidak Sedang Digunakan');
+// buildUpdateBody can override status/sub status/status off air
+const stBody = new URLSearchParams(L.buildUpdateBody(updRow, { clientName: 'X', scanId: '1', status: '9', subStatus: '3', statusOffair: '1' }));
+assert.strictEqual(stBody.get('status'), '9');
+assert.strictEqual(stBody.get('sub_status'), '3');
+assert.strictEqual(stBody.get('status_offair'), '1');
+// BERIZIN -> sub status dikosongkan
+const stBody2 = new URLSearchParams(L.buildUpdateBody(updRow, { clientName: 'X', scanId: '1', status: '1', subStatus: '', statusOffair: '' }));
+assert.strictEqual(stBody2.get('status'), '1');
+assert.strictEqual(stBody2.get('sub_status'), '');
+assert.strictEqual(stBody2.get('status_offair'), '');
+
+// tableOnlyFreqs: table occupancy with no marker on the chart (freq-only match)
+const tOnly = L.tableOnlyFreqs(
+  [{ x: '160.1000', y: '21.6', marker: 1 }, { x: '167.3250', y: '30', marker: 1 }],
+  [{ x: '160.1', y: '21', marker: '1' }, { x: '150.5', y: '22', marker: '1' }, { x: '167.325', y: '30', marker: '1' }]
+);
+assert.deepStrictEqual(Object.keys(tOnly), ['150.5']);
+
 // chartOnlyRows: join by scan_detail id, never by freq+level
 const gridRows = [
   { id: 1, x: '160.1000', y: '21', marker: '1' },
